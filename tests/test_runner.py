@@ -1,12 +1,14 @@
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from cvdeploy import runner  # noqa: E402
+from cvdeploy import lifecycle, runner  # noqa: E402
 
 
 class DeployListTest(unittest.TestCase):
@@ -97,6 +99,146 @@ class ExitCodeTest(unittest.TestCase):
 
     def test_aborted_suite_is_environment_error(self):
         self.assertEqual(runner.exit_code(self._result("aborted", "suite", "suite_aborted")), 2)
+
+
+class RunnerFlowTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.runs = os.path.join(self.tmp, "runs")
+        os.makedirs(self.runs)
+        self.argv_log = os.path.join(self.tmp, "argv.log")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _manifest(self):
+        work = os.path.join(self.tmp, "p1")
+        return {
+            "schema_version": 1,
+            "instance": {
+                "id": "p1",
+                "work_dir": work,
+                "mount_path": os.path.join(work, "mnt"),
+                "worker_count": 1,
+                "reset_policy": "restart",
+            },
+            "artifact": {
+                "source": "file",
+                "version": "0.6.1-alpha",
+                "path": os.path.join(self.tmp, "curvine.tar.gz"),
+                "sha256": "a" * 64,
+                "arch": "x86_64",
+            },
+            "ports": {"master_rpc": 18995, "worker_rpc": 18997, "web": 19001},
+            "dirs": {
+                "meta": os.path.join(work, "meta"),
+                "journal": os.path.join(work, "journal"),
+                "worker_data": [os.path.join(work, "data")],
+                "logs": os.path.join(work, "logs"),
+            },
+            "fuse": {"enabled": True, "mount_options": []},
+            "timeouts": {"startup": 10, "readiness": 10, "teardown": 5},
+        }
+
+    def _cleanup(self):
+        return {
+            "processes_left": 0,
+            "mounts_left": 0,
+            "state_removed": False,
+            "verified_at": "2026-12-04T00:00:00Z",
+        }
+
+    def _stub(self, code):
+        path = os.path.join(self.tmp, "stub-cvtest")
+        script = (
+            "#!/bin/sh\n"
+            'printf "invocation:%%s\\n" "$*" >> "$STUB_ARGV"\n'
+            "exit %d\n" % code
+        )
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(script)
+        os.chmod(path, 0o755)
+        return path
+
+    def _run(self, code, up_error=None, down_error=None, keep_cluster=False):
+        data = self._manifest()
+        ports = {
+            "master_rpc": 18995,
+            "journal_rpc": 18996,
+            "worker_rpc": 18997,
+            "master_web": 19001,
+            "worker_web": 19002,
+        }
+        stub = self._stub(code)
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            stack.enter_context(
+                mock.patch.object(runner.manifest_mod, "load", return_value=(data, ports))
+            )
+            if up_error is not None:
+                stack.enter_context(
+                    mock.patch.object(runner.lifecycle, "up", side_effect=up_error)
+                )
+            else:
+                stack.enter_context(mock.patch.object(runner.lifecycle, "up", return_value=None))
+            if down_error is not None:
+                stack.enter_context(
+                    mock.patch.object(runner.lifecycle, "down", side_effect=down_error)
+                )
+            else:
+                stack.enter_context(
+                    mock.patch.object(runner.lifecycle, "down", return_value=self._cleanup())
+                )
+            stack.enter_context(mock.patch.dict(os.environ, {"STUB_ARGV": self.argv_log}))
+            result = runner.run(
+                "manifest.json",
+                "ltp:posix-cv-smoke",
+                cvtest_bin=stub,
+                runs_dir=self.runs,
+                keep_cluster=keep_cluster,
+            )
+        return result, data
+
+    def test_deploy_failure_is_recorded_and_tears_down(self):
+        (code, result, run_dir), _ = self._run(
+            0, up_error=lifecycle.DeployFailure("readiness", "startup_timeout", "boom")
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(result["status"], "deploy_failed")
+        self.assertEqual(
+            result["failure_attribution"],
+            {"phase": "readiness", "reason": "startup_timeout", "message": "boom"},
+        )
+        self.assertEqual(result["suites"], [])
+        self.assertTrue(os.path.exists(os.path.join(run_dir, "run.json")))
+        self.assertEqual(runner.exit_code(result), 1)
+
+    def test_aborted_suite_maps_to_exit_2_and_passes_mount(self):
+        (code, result, _), data = self._run(2)
+        self.assertEqual(code, 2)
+        self.assertEqual(result["status"], "aborted")
+        self.assertEqual(result["failure_attribution"]["reason"], "suite_aborted")
+        with open(self.argv_log, "r", encoding="utf-8") as handle:
+            invocations = handle.read().splitlines()
+        suite_lines = [line for line in invocations if line.startswith("invocation:run ")]
+        self.assertEqual(len(suite_lines), 1)
+        self.assertIn("--suite ltp:posix-cv-smoke", suite_lines[0])
+        self.assertIn("--mount %s" % data["instance"]["mount_path"], suite_lines[0])
+
+    def test_failed_suite_maps_to_exit_1(self):
+        (code, result, _), _ = self._run(1)
+        self.assertEqual(code, 1)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["failure_attribution"]["reason"], "suite_failed")
+
+    def test_keep_cluster_skips_teardown(self):
+        (code, result, _), _ = self._run(
+            0, down_error=AssertionError("teardown must not run"), keep_cluster=True
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(result["status"], "passed")
+        self.assertNotIn("teardown", [entry["name"] for entry in result["deploy"]])
 
 
 if __name__ == "__main__":
