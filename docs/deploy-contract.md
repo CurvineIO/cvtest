@@ -14,6 +14,8 @@
 
 - 状态根默认 `/var/lib/curvine-cvtest`；manifest 的 `instance.work_dir` 必须位于其下（规范化后比较，`..` 已在 schema 层拒绝）。
 - 制品缓存：`<state_root>/artifacts/<version>/<sha256>/`。命中缓存时仍校验 sha256后才解压。
+- `artifact.sha256` 是发布侧期望值，来源规则在 D2「V2 决议」；cvdeploy 只做下载后核对，
+  不把“下载自算”当作可信来源。
 - 解压目录以 `<install>/.artifact.sha256` 标记制品身份；sha 变化（即使 `package_version`
   相同）必须重新解压。`fuse.enabled=true` 时解压结果缺少 `lib/curvine-fuse` 按
   `artifact_extract_failed` 处理。

@@ -10,7 +10,30 @@
 
 - 资产名由 `build/version.sh` 的 `get_package_version` 决定：release CI 用 `BUILD_VERSION`（tag 去掉 `v`），本地构建用 git 身份（分支/标签 + 短 commit），因此本地产物名可能与矩阵行不一致。**只接受 release 资产**。
 - `build-version`（包内文件）中 `version=` 是 release 版本（`--version` 与兼容检查使用），`package_version=` 是资产身份。deploy 要求 `artifact.version == package_version`，并记录 `build_version == version`。
-- 资产 SHA256 必须与发布方提供的一致；来源（release digest 还是下载后自算）属于 V2，待确认后固化到清单。
+- 资产 SHA256 必须与发布方提供的 digest 一致；来源与优先级见下文「V2 决议」。
+- `source=file` 只允许本地/开发验收；CI lane 与定时运行必须使用 `source=release_url`。
+
+## V2 决议：制品 digest 来源（2026-12-04）
+
+`manifest.artifact.sha256` 是**期望值**，不是观测值；deploy 运行期只负责下载后核对，
+不推断也不提升来源可信度。期望值按以下优先级取得，前一级不可用才降级：
+
+1. **GitHub Release asset digest（首选）**：Releases API 的 `assets[].digest`，格式
+   `sha256:<64 hex>`；`assets[].name` 必须与矩阵「release 资产名」精确一致。
+2. **发布方校验和资产（次选）**：同一 Release 内的 `SHA256SUMS` 或 `<asset>.sha256`，
+   经 HTTPS 获取；只接受 `<64 hex>  <asset name>` 形式且资产名精确匹配的行。
+3. **两者都不存在 → 拒绝自动化部署（fail closed）**：不得把“下载后自算”的哈希回填
+   manifest，也不得跳过校验。
+
+配套约束：
+
+- 人工复核同样用 `sha256sum` 对照；不一致即 `artifact_checksum_mismatch`。修复资产或
+  清单，**不得修改期望值去迁就下载到的文件**。
+- 重新上传资产等于产生新制品：更新 manifest 的 `sha256` 并按 P1 验收流程重跑；缓存
+  路径已按 `<version>/<sha256>/` 隔离，不原地覆盖。
+- 当前阻塞：`v0.6.1-alpha`、`v0.6.2-alpha` 尚无 Release 资产。P1 本机验收使用的
+  `f8222f2e…` 是本地构建 tarball，属非发布证据；V2 在首个带资产或校验和资产的
+  Release 发布后关闭，届时替换本机 manifest 并补一条验收记录。
 
 ## 拒绝不固定版本（X8 双保险）
 
