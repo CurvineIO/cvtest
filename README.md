@@ -28,6 +28,7 @@ suites/<tool>/             # curated suite definitions, one directory per tool
   xfstests/                #   (planned) group lists / runner args
   cvbench/                 #   (planned) scenario manifests
 tools/<tool>/              # pinned installers / wrappers (e.g. tools/ltp/install-ltp.sh)
+tools/smoke-stub.sh        # no-LTP deploy smoke with a stub cvtest suite
 suites/ci-*.txt            # lane manifests: one `tool:suite` per line
 ```
 
@@ -168,6 +169,11 @@ manifest (`manifests/deploy-local.example.json`). The P1 lane manifest
 
 ```bash
 ./tests/run.sh                                  # stdlib unit tests, no root
+
+# no-LTP smoke: stub suite through the same deploy/teardown path (no root,
+# temporary evidence removed on success; SMOKE_KEEP=1 retains it)
+SMOKE_ARTIFACT=/path/to/curvine-<version>.tar.gz ./tools/smoke-stub.sh
+
 cp manifests/deploy-local.example.json manifests/deploy-local.json
 sudo PYTHONPATH=$PWD python3 -m cvdeploy doctor --manifest manifests/deploy-local.json
 
