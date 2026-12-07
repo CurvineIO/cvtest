@@ -79,7 +79,7 @@ teardown/clean 不得删除该目录。manifest 顶层 `build` 块（`commit` 40
 
 ## 环境门槛（P1）
 
-- Ubuntu 22.04+ / x86_64 / glibc ≥ 2.34。
+- Ubuntu 22.04+ 或 Rocky 9+（含 `curvine-tests:rocky9` 测试容器）/ x86_64 / glibc ≥ 2.34。
 - fuse3、`/dev/fuse`、`fusermount3` 可用；以 root 运行。
 - 主机端口需满足派生规则：journal = `master_rpc + 1`、worker web = `web + 1`，全部端口两两不同且空闲。
 

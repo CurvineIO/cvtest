@@ -270,6 +270,11 @@ def _version_tuple(value):
     return tuple(parts)
 
 
+# Host distribution floor. The real requirement is a modern glibc plus fuse3,
+# so the digest-pinned Rocky 9 test image (glibc 2.34) is as valid as Ubuntu.
+SUPPORTED_OS = {"ubuntu": (22, 4), "rocky": (9, 0)}
+
+
 def host_checks(manifest, ports):
     """Return (ok, reason, message) for the first blocking problem."""
     try:
@@ -280,10 +285,17 @@ def host_checks(manifest, ports):
         return False, "host_unsupported", "arch is %s, expected x86_64" % machine
 
     release = _os_release()
-    if release.get("ID") != "ubuntu":
-        return False, "host_unsupported", "os is %s, expected ubuntu" % release.get("ID", "unknown")
-    if _version_tuple(release.get("VERSION_ID")) < (22, 4):
-        return False, "host_unsupported", "ubuntu %s < 22.04" % release.get("VERSION_ID")
+    os_id = release.get("ID", "unknown")
+    minimum = SUPPORTED_OS.get(os_id)
+    if minimum is None:
+        return False, "host_unsupported", "os is %s, expected ubuntu>=22.04 or rocky>=9" % os_id
+    if _version_tuple(release.get("VERSION_ID")) < minimum:
+        return False, "host_unsupported", "%s %s < %d.%d" % (
+            os_id,
+            release.get("VERSION_ID", "unknown"),
+            minimum[0],
+            minimum[1],
+        )
 
     try:
         glibc = subprocess.run(

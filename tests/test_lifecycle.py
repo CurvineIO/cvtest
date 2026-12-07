@@ -443,5 +443,26 @@ class PortProbeTest(unittest.TestCase):
         self.assertTrue(lifecycle._port_free(port))
 
 
+class HostDistroTest(unittest.TestCase):
+    def _check(self, os_id, version):
+        manifest = {"fuse": {"enabled": True}, "instance": {}}
+        with mock.patch.object(
+            lifecycle, "_os_release", return_value={"ID": os_id, "VERSION_ID": version}
+        ):
+            return lifecycle.host_checks(manifest, {})
+
+    def test_unknown_distribution_is_rejected(self):
+        ok, reason, message = self._check("centos", "7")
+        self.assertFalse(ok)
+        self.assertEqual(reason, "host_unsupported")
+        self.assertIn("ubuntu>=22.04 or rocky>=9", message)
+
+    def test_old_rocky_is_rejected(self):
+        ok, reason, message = self._check("rocky", "8.10")
+        self.assertFalse(ok)
+        self.assertEqual(reason, "host_unsupported")
+        self.assertIn("rocky 8.10 < 9.0", message)
+
+
 if __name__ == "__main__":
     unittest.main()
