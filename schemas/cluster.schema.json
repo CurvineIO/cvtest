@@ -22,19 +22,32 @@
     "artifact": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["version", "sha256", "build_version"],
+      "required": ["version", "build_version"],
       "properties": {
         "version": {
           "type": "string",
-          "description": "Artifact version taken from the manifest. Must equal package_version in the extracted build-version file."
+          "description": "Artifact version taken from the manifest. Must equal package_version in the build-version file (release/file: semver; build_dir may be <branch>-<commit>)."
         },
         "sha256": {
           "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Present for release_url/file. Absent for build_dir, which has no stable single digest."
         },
         "build_version": {
           "type": "string",
-          "description": "The version= value in the extracted build-version file (the release version binaries report)."
+          "description": "The version= value in the build-version file (the release version binaries report)."
+        },
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["commit", "image", "toolchain", "dirty"],
+          "description": "Build provenance for build_dir; absent for release_url/file.",
+          "properties": {
+            "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+            "image": { "type": "string", "pattern": "^[^@\\s]+@sha256:[0-9a-f]{64}$" },
+            "toolchain": { "type": "string", "minLength": 1 },
+            "dirty": { "type": "boolean" }
+          }
         }
       }
     },

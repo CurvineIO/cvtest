@@ -221,15 +221,16 @@ def _ensure_endpoints(cluster, manifest):
 
 def _new_cluster(manifest, paths):
     stamp = now_iso()
+    artifact = {"version": manifest["artifact"]["version"], "build_version": ""}
+    if "sha256" in manifest["artifact"]:
+        artifact["sha256"] = manifest["artifact"]["sha256"]
+    if manifest.get("build"):
+        artifact["build"] = dict(manifest["build"])
     return {
         "schema_version": 1,
         "instance_id": manifest["instance"]["id"],
         "state": "starting",
-        "artifact": {
-            "version": manifest["artifact"]["version"],
-            "sha256": manifest["artifact"]["sha256"],
-            "build_version": "",
-        },
+        "artifact": artifact,
         "config": {"path": paths["conf"], "patched_keys": []},
         "processes": [],
         "readiness": {
@@ -407,8 +408,53 @@ def _mark_artifact(install, sha256):
         handle.write(sha256 + "\n")
 
 
+def _prepare_build_dir(manifest, paths, log):
+    artifact = manifest["artifact"]
+    dist = artifact["path"]
+    if not os.path.isdir(dist):
+        raise DeployFailure("build", "build_dir_missing", "build dir not found: %s" % dist)
+    try:
+        build = _build_version(dist)
+    except DeployFailure as exc:
+        raise DeployFailure("build", "build_version_unreadable", str(exc))
+    package_version = build.get("package_version")
+    if package_version != artifact["version"]:
+        raise DeployFailure(
+            "build",
+            "build_version_unreadable",
+            "manifest %s != package_version %s" % (artifact["version"], package_version),
+        )
+    expected = manifest["build"]["commit"]
+    recorded = build.get("commit") or ""
+    if len(recorded) < 7 or not expected.startswith(recorded):
+        raise DeployFailure(
+            "build",
+            "build_version_unreadable",
+            "build-version commit %s does not match build.commit %s" % (recorded or "?", expected),
+        )
+    if not _install_ready(dist):
+        raise DeployFailure("artifact", "artifact_extract_failed", "build dir layout incomplete")
+    if manifest["fuse"]["enabled"] and not os.path.exists(
+        os.path.join(dist, "lib", "curvine-fuse")
+    ):
+        raise DeployFailure(
+            "artifact", "artifact_extract_failed", "curvine-fuse missing from build dir"
+        )
+    # build_dir is used in place: nothing is extracted or copied, and teardown
+    # must never delete the caller's build output.
+    paths["install"] = dist
+    paths["conf"] = os.path.join(dist, "conf", "curvine-cluster.toml")
+    log("using build dir %s (package %s)" % (dist, package_version))
+    result = {"version": artifact["version"], "build_version": build.get("version", "")}
+    if manifest.get("build"):
+        result["build"] = dict(manifest["build"])
+    return result
+
+
 def prepare_artifact(manifest, paths, log):
     artifact = manifest["artifact"]
+    if artifact["source"] == "build_dir":
+        return _prepare_build_dir(manifest, paths, log)
     if artifact["source"] == "file":
         tarball = artifact["path"]
     else:
@@ -643,8 +689,16 @@ def up(manifest, ports, log=None, stages=None):
         existing = read_cluster(paths)
         reset = manifest["instance"]["reset_policy"]
         if existing is not None:
-            same = existing.get("artifact", {}).get("version") == manifest["artifact"]["version"]
-            same = same and existing.get("artifact", {}).get("sha256") == manifest["artifact"]["sha256"]
+            old_artifact = existing.get("artifact", {})
+            new_artifact = manifest["artifact"]
+            same = old_artifact.get("version") == new_artifact["version"]
+            if new_artifact["source"] == "build_dir":
+                old_build = old_artifact.get("build", {})
+                new_build = manifest.get("build", {})
+                same = same and old_build.get("commit") == new_build.get("commit")
+                same = same and old_build.get("image") == new_build.get("image")
+            else:
+                same = same and old_artifact.get("sha256") == new_artifact.get("sha256")
             if reset == "reuse" and existing.get("state") == "ready" and same:
                 alive = all(_alive(proc["pid"]) for proc in existing.get("processes", []))
                 reachable = _connect("127.0.0.1", ports["master_rpc"]) and _connect(
@@ -689,6 +743,7 @@ def up(manifest, ports, log=None, stages=None):
             _fail(paths, cluster, exc.phase, exc.reason, exc.message, log)
             raise
         cluster["artifact"] = artifact
+        cluster["config"]["path"] = paths["conf"]
         _stage(stages, "artifact", "passed", time.time() - start)
 
         start = time.time()

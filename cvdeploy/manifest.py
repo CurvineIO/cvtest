@@ -9,6 +9,11 @@ _VERSION_RE = re.compile(
     r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
     r"(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$"
 )
+# Branch builds identify themselves as <branch>-<short commit>; only build_dir
+# may use that form, and the commit suffix must match manifest.build.commit.
+_BUILD_DIR_VERSION_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*-([0-9a-f]{7,40})$")
+_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+_IMAGE_RE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
 _FORBIDDEN_VERSIONS = {"latest", "main", "master", "head"}
 _FORBIDDEN_MOUNT_PREFIXES = ("--mnt-path", "--conf")
 
@@ -63,7 +68,7 @@ def validate(data):
         data,
         "manifest",
         ["schema_version", "instance", "artifact", "ports", "dirs", "fuse", "timeouts"],
-        ["env"],
+        ["env", "build"],
     )
     if errors:
         return errors
@@ -88,17 +93,28 @@ def validate(data):
 
     art = data.get("artifact")
     errors += _check_keys(
-        art, "artifact", ["source", "version", "sha256", "arch"], ["url", "path"]
+        art, "artifact", ["source", "version", "arch"], ["url", "path", "sha256"]
     )
     if isinstance(art, dict):
         source = art.get("source")
         version = art.get("version")
-        if source not in ("release_url", "file"):
-            errors.append("artifact.source must be release_url|file")
-        if not isinstance(version, str) or version.lower() in _FORBIDDEN_VERSIONS or not _VERSION_RE.match(version or ""):
-            errors.append("artifact.version must be an explicit semver version (latest/main rejected)")
+        if source not in ("release_url", "file", "build_dir"):
+            errors.append("artifact.source must be release_url|file|build_dir")
+        version_ok = False
+        if isinstance(version, str) and version.lower() not in _FORBIDDEN_VERSIONS:
+            version_ok = bool(_VERSION_RE.match(version))
+            if not version_ok and source == "build_dir":
+                version_ok = bool(_BUILD_DIR_VERSION_RE.match(version))
+        if not version_ok:
+            errors.append(
+                "artifact.version must be an explicit semver version "
+                "(or <branch>-<commit> when source=build_dir; latest/main rejected)"
+            )
         sha = art.get("sha256")
-        if not isinstance(sha, str) or not re.match(r"^[a-f0-9]{64}$", sha or ""):
+        if source == "build_dir":
+            if "sha256" in art:
+                errors.append("artifact.sha256 is not allowed when source=build_dir")
+        elif not isinstance(sha, str) or not re.match(r"^[a-f0-9]{64}$", sha or ""):
             errors.append("artifact.sha256 must be 64 lowercase hex characters")
         if art.get("arch") != "x86_64":
             errors.append("artifact.arch must be x86_64")
@@ -108,12 +124,44 @@ def validate(data):
             url = art.get("url")
             if not isinstance(url, str) or not url.startswith("https://"):
                 errors.append("artifact.url must be an https URL when source=release_url")
-        elif source == "file":
+        elif source in ("file", "build_dir"):
             if "url" in art:
-                errors.append("artifact.url is not allowed when source=file")
+                errors.append("artifact.url is not allowed when source=%s" % source)
             _check_abs(art, "artifact", "path", errors)
             if "path" not in art:
-                errors.append("artifact.path is required when source=file")
+                errors.append("artifact.path is required when source=%s" % source)
+
+    build = data.get("build")
+    if isinstance(art, dict) and art.get("source") == "build_dir":
+        if build is None:
+            errors.append("manifest.build is required when artifact.source=build_dir")
+    elif build is not None:
+        errors.append("manifest.build is only allowed when artifact.source=build_dir")
+    if build is not None and not isinstance(build, dict):
+        errors.append("manifest.build must be an object")
+    if isinstance(build, dict):
+        errors += _check_keys(build, "build", ["commit", "image", "toolchain", "dirty"])
+        commit = build.get("commit")
+        if not isinstance(commit, str) or not _COMMIT_RE.match(commit):
+            errors.append("build.commit must be 40 lowercase hex characters")
+        image = build.get("image")
+        if not isinstance(image, str) or not _IMAGE_RE.match(image):
+            errors.append("build.image must be <ref>@sha256:<64 lowercase hex>")
+        toolchain = build.get("toolchain")
+        if not isinstance(toolchain, str) or not toolchain.strip():
+            errors.append("build.toolchain must be a non-empty string")
+        dirty = build.get("dirty")
+        if not isinstance(dirty, bool):
+            errors.append("build.dirty must be a boolean")
+        elif dirty:
+            errors.append("build.dirty must be false; nightly builds require a clean tree")
+        if isinstance(art, dict) and isinstance(art.get("version"), str) and isinstance(commit, str):
+            version = art["version"]
+            match = None if _VERSION_RE.match(version) else _BUILD_DIR_VERSION_RE.match(version)
+            if match and not commit.startswith(match.group(1)):
+                errors.append(
+                    "artifact.version commit suffix must match build.commit"
+                )
 
     ports = data.get("ports")
     errors += _check_keys(ports, "ports", ["master_rpc", "worker_rpc", "web"])

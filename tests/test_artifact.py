@@ -113,5 +113,108 @@ class PrepareArtifactTest(unittest.TestCase):
         self.assertEqual(caught.exception.reason, "artifact_checksum_mismatch")
 
 
+class BuildDirPrepareTest(unittest.TestCase):
+    COMMIT = "dec55ca3" + "0" * 32
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.dist = os.path.join(self.tmp, "dist")
+        self.paths = {"install": os.path.join(self.tmp, "install")}
+        self._write_dist()
+
+    def tearDown(self):
+        import shutil
+
+        shutil.rmtree(self.tmp)
+
+    def _write_dist(self, commit="dec55ca3", package="main-dec55ca3", fuse=True):
+        os.makedirs(os.path.join(self.dist, "conf"))
+        os.makedirs(os.path.join(self.dist, "lib"))
+        with open(os.path.join(self.dist, "build-version"), "w", encoding="utf-8") as handle:
+            handle.write(
+                "commit=%s\nversion=%s\npackage_version=%s\n" % (commit, VERSION, package)
+            )
+        with open(
+            os.path.join(self.dist, "conf", "curvine-cluster.toml"), "w", encoding="utf-8"
+        ) as handle:
+            handle.write("[master]\n")
+        with open(os.path.join(self.dist, "lib", "curvine-server"), "w", encoding="utf-8") as handle:
+            handle.write("server")
+        if fuse:
+            with open(
+                os.path.join(self.dist, "lib", "curvine-fuse"), "w", encoding="utf-8"
+            ) as handle:
+                handle.write("fuse")
+
+    def _manifest(self, version="main-dec55ca3", fuse=True):
+        return {
+            "artifact": {
+                "source": "build_dir",
+                "path": self.dist,
+                "version": version,
+            },
+            "build": {
+                "commit": self.COMMIT,
+                "image": "curvine/curvine-tests@sha256:" + "b" * 64,
+                "toolchain": "rustc test",
+                "dirty": False,
+            },
+            "fuse": {"enabled": fuse},
+        }
+
+    def _prepare(self, manifest=None):
+        return lifecycle.prepare_artifact(
+            manifest or self._manifest(), self.paths, lambda _msg: None
+        )
+
+    def test_uses_dist_in_place_without_digest(self):
+        sentinel = os.path.join(self.dist, "keep-me")
+        with open(sentinel, "w", encoding="utf-8") as handle:
+            handle.write("x")
+        result = self._prepare()
+        self.assertNotIn("sha256", result)
+        self.assertEqual(result["version"], "main-dec55ca3")
+        self.assertEqual(result["build_version"], VERSION)
+        self.assertEqual(result["build"]["commit"], self.COMMIT)
+        self.assertEqual(self.paths["install"], self.dist)
+        self.assertTrue(self.paths["conf"].startswith(self.dist + os.sep))
+        self.assertTrue(os.path.exists(sentinel))
+
+    def test_missing_dir_is_attributed_to_build(self):
+        self.dist = os.path.join(self.tmp, "absent")
+        manifest = self._manifest()
+        manifest["artifact"]["path"] = self.dist
+        with self.assertRaises(lifecycle.DeployFailure) as caught:
+            self._prepare(manifest)
+        self.assertEqual(caught.exception.phase, "build")
+        self.assertEqual(caught.exception.reason, "build_dir_missing")
+
+    def test_missing_build_version_is_unreadable(self):
+        os.unlink(os.path.join(self.dist, "build-version"))
+        with self.assertRaises(lifecycle.DeployFailure) as caught:
+            self._prepare()
+        self.assertEqual(caught.exception.phase, "build")
+        self.assertEqual(caught.exception.reason, "build_version_unreadable")
+
+    def test_package_version_mismatch_is_unreadable(self):
+        with self.assertRaises(lifecycle.DeployFailure) as caught:
+            self._prepare(self._manifest(version="main-0000000"))
+        self.assertEqual(caught.exception.reason, "build_version_unreadable")
+
+    def test_commit_mismatch_is_unreadable(self):
+        manifest = self._manifest()
+        manifest["build"]["commit"] = "a" * 40
+        with self.assertRaises(lifecycle.DeployFailure) as caught:
+            self._prepare(manifest)
+        self.assertEqual(caught.exception.reason, "build_version_unreadable")
+
+    def test_missing_fuse_binary_is_artifact_failure(self):
+        os.unlink(os.path.join(self.dist, "lib", "curvine-fuse"))
+        with self.assertRaises(lifecycle.DeployFailure) as caught:
+            self._prepare()
+        self.assertEqual(caught.exception.phase, "artifact")
+        self.assertEqual(caught.exception.reason, "artifact_extract_failed")
+
+
 if __name__ == "__main__":
     unittest.main()

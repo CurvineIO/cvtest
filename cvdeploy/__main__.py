@@ -1,4 +1,4 @@
-"""Command line: python3 -m cvdeploy <doctor|up|status|down|clean|run> ..."""
+"""Command line: python3 -m cvdeploy <doctor|up|status|down|clean|run|record-build-failure> ..."""
 
 import argparse
 import json
@@ -142,6 +142,29 @@ def cmd_run(args):
     return code
 
 
+def cmd_record_build_failure(args):
+    try:
+        code, result, run_dir = runner.record_build_failure(
+            args.manifest,
+            args.run_dir,
+            reason=args.reason,
+            message=args.message,
+            build_exit_code=args.build_exit_code,
+            started_at=args.started_at,
+            finished_at=args.finished_at,
+            build_log=args.build_log,
+            build_version=args.build_version,
+            cvtest_bin=args.cvtest_bin,
+        )
+    except ManifestError as exc:
+        for error in exc.errors:
+            print("manifest: %s" % error, file=sys.stderr)
+        return 2
+    print("status: %s" % result["status"])
+    print("run: %s" % os.path.join(run_dir, "run.json"))
+    return code
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="cvdeploy", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -178,6 +201,22 @@ def build_parser():
     run.add_argument("--runs-dir")
     run.add_argument("--keep-cluster", action="store_true")
     run.set_defaults(func=cmd_run)
+
+    failed = sub.add_parser(
+        "record-build-failure",
+        help="write a build_failed run.json without deploying",
+    )
+    failed.add_argument("--manifest", required=True)
+    failed.add_argument("--run-dir", required=True)
+    failed.add_argument("--reason", choices=runner.BUILD_FAILURE_REASONS, default="build_failed")
+    failed.add_argument("--message")
+    failed.add_argument("--build-exit-code", type=int, default=1)
+    failed.add_argument("--started-at")
+    failed.add_argument("--finished-at")
+    failed.add_argument("--build-log")
+    failed.add_argument("--build-version")
+    failed.add_argument("--cvtest-bin", default="cvtest")
+    failed.set_defaults(func=cmd_record_build_failure)
     return parser
 
 

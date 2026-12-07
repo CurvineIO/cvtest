@@ -3,7 +3,7 @@
 DEFAULT_STATE_ROOT = "/var/lib/curvine-cvtest"
 STATE_TRANSITION_CAP = 200
 
-PHASES = ["preflight", "artifact", "deploy", "readiness", "suite", "teardown"]
+PHASES = ["preflight", "build", "artifact", "deploy", "readiness", "suite", "teardown"]
 DEPLOY_PHASES = ["preflight", "artifact", "deploy", "readiness", "teardown"]
 
 REASONS = [
@@ -13,6 +13,9 @@ REASONS = [
     "port_conflict",
     "mount_busy",
     "state_conflict",
+    "build_failed",
+    "build_dir_missing",
+    "build_version_unreadable",
     "artifact_download_failed",
     "artifact_checksum_mismatch",
     "artifact_arch_mismatch",

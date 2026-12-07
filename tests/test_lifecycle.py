@@ -44,6 +44,23 @@ def make_manifest(base, reset_policy="restart"):
     }
 
 
+def make_build_dir_manifest(base, reset_policy="restart"):
+    manifest = make_manifest(base, reset_policy=reset_policy)
+    manifest["artifact"] = {
+        "source": "build_dir",
+        "version": "main-dec55ca3",
+        "path": os.path.join(base, "dist"),
+        "arch": "x86_64",
+    }
+    manifest["build"] = {
+        "commit": "dec55ca3" + "0" * 32,
+        "image": "curvine/curvine-tests@sha256:" + "b" * 64,
+        "toolchain": "rustc test",
+        "dirty": False,
+    }
+    return manifest
+
+
 def make_cluster(manifest, names=("fuse", "worker", "master"), state="ready"):
     paths = lifecycle.instance_paths(manifest)
     cluster = lifecycle._new_cluster(manifest, paths)
@@ -297,6 +314,21 @@ class ResetPolicyTest(unittest.TestCase):
         recorded = lifecycle.read_cluster(paths)
         self.assertEqual(recorded["state"], "failed")
         self.assertEqual(recorded["failure"]["reason"], "state_conflict")
+
+    def test_reuse_rejects_new_commit_for_same_version(self):
+        manifest = make_build_dir_manifest(self.tmp, reset_policy="reuse")
+        paths, cluster = make_cluster(manifest, names=())
+        cluster["artifact"]["build"]["commit"] = "a" * 40
+        lifecycle._write_cluster(paths, cluster)
+
+        with self.assertRaises(lifecycle.DeployFailure) as caught:
+            lifecycle.up(
+                manifest,
+                {"master_rpc": 18995, "worker_rpc": 18997, "master_web": 19001},
+                lifecycle._Log(),
+            )
+        self.assertEqual(caught.exception.phase, "preflight")
+        self.assertEqual(caught.exception.reason, "state_conflict")
 
     def test_reuse_ready_cluster_is_left_untouched(self):
         manifest = make_manifest(self.tmp, reset_policy="reuse")

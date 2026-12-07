@@ -5,6 +5,7 @@ import getpass
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -12,6 +13,22 @@ import time
 
 from . import contract, lifecycle, manifest as manifest_mod
 from .result import atomic_write_json, now_iso
+
+RUN_SCHEMA_VERSION = 2
+BUILD_FAILURE_REASONS = ("build_failed", "build_dir_missing", "build_version_unreadable")
+
+
+def _build_provenance(data):
+    build = data.get("build")
+    if not build:
+        return None
+    return {
+        "commit": build["commit"],
+        "image": build["image"],
+        "toolchain": build["toolchain"],
+        "package_version": data["artifact"]["version"],
+    }
+
 
 def _zero_cleanup():
     return {
@@ -301,7 +318,7 @@ def run(manifest_path, suite, cvtest_bin="cvtest", runs_dir=None, keep_cluster=F
         artifacts += [entry["json_path"], entry["log_path"]]
 
     result = {
-        "schema_version": 1,
+        "schema_version": RUN_SCHEMA_VERSION,
         "run_id": run_id,
         "started_at": started_at,
         "finished_at": now_iso(),
@@ -313,6 +330,79 @@ def run(manifest_path, suite, cvtest_bin="cvtest", runs_dir=None, keep_cluster=F
         "cleanup": cleanup,
         "artifacts": artifacts,
     }
+    provenance = _build_provenance(data)
+    if provenance is not None:
+        result["build"] = provenance
+    atomic_write_json(os.path.join(run_dir, "run.json"), result)
+    return exit_code(result), result, run_dir
+
+
+def record_build_failure(
+    manifest_path,
+    run_dir,
+    reason="build_failed",
+    message=None,
+    build_exit_code=1,
+    started_at=None,
+    finished_at=None,
+    build_log=None,
+    build_version=None,
+    cvtest_bin="cvtest",
+):
+    """Write a build_failed run.json without touching any cluster state."""
+    data, _ports = manifest_mod.load(manifest_path)
+    if not data.get("build"):
+        raise manifest_mod.ManifestError(
+            ["record-build-failure requires artifact.source=build_dir with manifest.build"]
+        )
+    if reason not in BUILD_FAILURE_REASONS:
+        raise manifest_mod.ManifestError(
+            ["reason must be one of %s" % ", ".join(BUILD_FAILURE_REASONS)]
+        )
+    os.makedirs(run_dir, exist_ok=True)
+    artifacts = []
+    problem = None
+    for source, rel in ((build_log, os.path.join("logs", "build.log")), (build_version, "build-version")):
+        if not source:
+            continue
+        target = os.path.join(run_dir, rel)
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            if os.path.realpath(source) != os.path.realpath(target):
+                shutil.copy2(source, target)
+            artifacts.append(rel)
+        except OSError as exc:
+            problem = problem or "cannot archive %s: %s" % (source, exc)
+
+    finished = finished_at or now_iso()
+    started = started_at or finished
+    run_id = os.path.basename(os.path.normpath(run_dir))
+    if not re.match(r"^[A-Za-z0-9._-]{1,64}$", run_id):
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        run_id = "%s-%s" % (stamp, data["instance"]["id"])
+
+    provenance = _build_provenance(data)
+    provenance["started_at"] = started
+    provenance["finished_at"] = finished
+    provenance["exit_code"] = build_exit_code
+    result = {
+        "schema_version": RUN_SCHEMA_VERSION,
+        "run_id": run_id,
+        "started_at": started,
+        "finished_at": finished,
+        "status": "build_failed",
+        "host": host_info(cvtest_bin),
+        "deploy": [],
+        "suites": [],
+        "failure_attribution": {
+            "phase": "build",
+            "reason": reason,
+            "message": "; ".join(part for part in (message or reason, problem) if part),
+        },
+        "cleanup": _zero_cleanup(),
+        "artifacts": artifacts,
+        "build": provenance,
+    }
     atomic_write_json(os.path.join(run_dir, "run.json"), result)
     return exit_code(result), result, run_dir
 
@@ -320,6 +410,8 @@ def run(manifest_path, suite, cvtest_bin="cvtest", runs_dir=None, keep_cluster=F
 def exit_code(result):
     if result["status"] == "passed":
         return 0
+    if result["status"] == "build_failed":
+        return 1
     attribution = result.get("failure_attribution") or {}
     if result["status"] == "aborted" and attribution.get("reason") == "suite_aborted":
         return 2

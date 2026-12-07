@@ -74,6 +74,31 @@ class SuiteStatsTest(unittest.TestCase):
         self.assertEqual(runner._suite_stats(path)[1], 0.0)
 
 
+class BuildProvenanceTest(unittest.TestCase):
+    def test_manifest_build_becomes_run_provenance(self):
+        data = {
+            "artifact": {"version": "main-dec55ca3"},
+            "build": {
+                "commit": "dec55ca3" + "0" * 32,
+                "image": "img@sha256:" + "b" * 64,
+                "toolchain": "rustc test",
+                "dirty": False,
+            },
+        }
+        self.assertEqual(
+            runner._build_provenance(data),
+            {
+                "commit": "dec55ca3" + "0" * 32,
+                "image": "img@sha256:" + "b" * 64,
+                "toolchain": "rustc test",
+                "package_version": "main-dec55ca3",
+            },
+        )
+
+    def test_release_manifest_has_no_provenance(self):
+        self.assertIsNone(runner._build_provenance({"artifact": {"version": "0.6.1-alpha"}}))
+
+
 class ExitCodeTest(unittest.TestCase):
     def _result(self, status, phase=None, reason=None):
         attribution = None
@@ -99,6 +124,109 @@ class ExitCodeTest(unittest.TestCase):
 
     def test_aborted_suite_is_environment_error(self):
         self.assertEqual(runner.exit_code(self._result("aborted", "suite", "suite_aborted")), 2)
+
+    def test_build_failure_is_operation_error(self):
+        self.assertEqual(runner.exit_code(self._result("build_failed", "build", "build_failed")), 1)
+
+
+class RecordBuildFailureTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.run_dir = os.path.join(self.tmp, "runs", "20261207_010203-p1")
+        self.manifest_path = os.path.join(self.tmp, "manifest.json")
+        data = {
+            "schema_version": 1,
+            "instance": {
+                "id": "p1",
+                "work_dir": os.path.join(self.tmp, "p1"),
+                "mount_path": os.path.join(self.tmp, "p1", "mnt"),
+                "worker_count": 1,
+                "reset_policy": "restart",
+            },
+            "artifact": {
+                "source": "build_dir",
+                "version": "main-dec55ca3",
+                "path": os.path.join(self.tmp, "dist"),
+                "arch": "x86_64",
+            },
+            "build": {
+                "commit": "dec55ca3" + "0" * 32,
+                "image": "curvine/curvine-tests@sha256:" + "b" * 64,
+                "toolchain": "rustc test",
+                "dirty": False,
+            },
+            "ports": {"master_rpc": 18995, "worker_rpc": 18997, "web": 19001},
+            "dirs": {
+                "meta": os.path.join(self.tmp, "p1", "meta"),
+                "journal": os.path.join(self.tmp, "p1", "journal"),
+                "worker_data": [os.path.join(self.tmp, "p1", "data")],
+                "logs": os.path.join(self.tmp, "p1", "logs"),
+            },
+            "fuse": {"enabled": True},
+            "timeouts": {"startup": 10, "readiness": 10, "teardown": 5},
+        }
+        with open(self.manifest_path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_writes_schema_v2_build_failed_evidence(self):
+        build_log = os.path.join(self.tmp, "build.log")
+        with open(build_log, "w", encoding="utf-8") as handle:
+            handle.write("error: linker failed\n")
+        build_version = os.path.join(self.tmp, "build-version")
+        with open(build_version, "w", encoding="utf-8") as handle:
+            handle.write("commit=dec55ca3\npackage_version=main-dec55ca3\n")
+
+        code, result, run_dir = runner.record_build_failure(
+            self.manifest_path,
+            self.run_dir,
+            reason="build_failed",
+            message="make build exited 101",
+            build_exit_code=101,
+            started_at="2026-12-07T01:00:00Z",
+            finished_at="2026-12-07T01:05:00Z",
+            build_log=build_log,
+            build_version=build_version,
+        )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(result["schema_version"], 2)
+        self.assertEqual(result["status"], "build_failed")
+        self.assertEqual(result["deploy"], [])
+        self.assertEqual(result["suites"], [])
+        self.assertEqual(
+            result["failure_attribution"],
+            {"phase": "build", "reason": "build_failed", "message": "make build exited 101"},
+        )
+        self.assertEqual(result["cleanup"]["processes_left"], 0)
+        self.assertEqual(result["cleanup"]["mounts_left"], 0)
+        self.assertEqual(result["build"]["exit_code"], 101)
+        self.assertEqual(result["build"]["package_version"], "main-dec55ca3")
+        self.assertIn(os.path.join("logs", "build.log"), result["artifacts"])
+        self.assertIn("build-version", result["artifacts"])
+        on_disk = os.path.join(run_dir, "run.json")
+        self.assertTrue(os.path.isfile(on_disk))
+        with open(on_disk, "r", encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["status"], "build_failed")
+        self.assertTrue(os.path.isfile(os.path.join(run_dir, "logs", "build.log")))
+        self.assertTrue(os.path.isfile(os.path.join(run_dir, "build-version")))
+
+    def test_rejects_non_build_manifest(self):
+        data = json.load(open(self.manifest_path, encoding="utf-8"))
+        data["artifact"] = {
+            "source": "file",
+            "version": "0.6.1-alpha",
+            "path": os.path.join(self.tmp, "curvine.tar.gz"),
+            "sha256": "a" * 64,
+            "arch": "x86_64",
+        }
+        data.pop("build")
+        with open(self.manifest_path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        with self.assertRaises(runner.manifest_mod.ManifestError):
+            runner.record_build_failure(self.manifest_path, self.run_dir)
 
 
 class ArchiveServiceLogsTest(unittest.TestCase):
@@ -269,12 +397,14 @@ class RunnerFlowTest(unittest.TestCase):
             0, up_error=lifecycle.DeployFailure("readiness", "startup_timeout", "boom")
         )
         self.assertEqual(code, 1)
+        self.assertEqual(result["schema_version"], 2)
         self.assertEqual(result["status"], "deploy_failed")
         self.assertEqual(
             result["failure_attribution"],
             {"phase": "readiness", "reason": "startup_timeout", "message": "boom"},
         )
         self.assertEqual(result["suites"], [])
+        self.assertNotIn("build", result)
         self.assertTrue(os.path.exists(os.path.join(run_dir, "run.json")))
         self.assertIn("logs/deploy.log", result["artifacts"])
         self.assertIn(os.path.join("logs", "services", "master.out"), result["artifacts"])

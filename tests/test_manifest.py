@@ -10,6 +10,23 @@ EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
                         "manifests", "deploy-local.example.json")
 
 
+def build_dir_manifest(commit="dec55ca3" + "0" * 32, version="main-dec55ca3"):
+    data = base_manifest()
+    data["artifact"] = {
+        "source": "build_dir",
+        "version": version,
+        "path": "/workspace/build/dist",
+        "arch": "x86_64",
+    }
+    data["build"] = {
+        "commit": commit,
+        "image": "curvine/curvine-tests@sha256:" + "b" * 64,
+        "toolchain": "rustc 1.98.1 (x86_64-unknown-linux-gnu)",
+        "dirty": False,
+    }
+    return data
+
+
 def base_manifest():
     return {
         "schema_version": 1,
@@ -135,6 +152,49 @@ class ValidateTest(unittest.TestCase):
         self.assertTrue(manifest.validate(data))
         data["env"] = {"RUST_LOG": "debug"}
         self.assertEqual(manifest.validate(data), [])
+
+
+class BuildDirManifestTest(unittest.TestCase):
+    def test_build_dir_manifest_is_valid(self):
+        self.assertEqual(manifest.validate(build_dir_manifest()), [])
+
+    def test_tagged_semver_version_is_valid(self):
+        data = build_dir_manifest(version="0.6.1-alpha-488e9da36")
+        self.assertEqual(manifest.validate(data), [])
+
+    def test_build_block_is_required(self):
+        data = build_dir_manifest()
+        data.pop("build")
+        self.assertTrue(manifest.validate(data))
+
+    def test_sha256_is_forbidden(self):
+        data = build_dir_manifest()
+        data["artifact"]["sha256"] = "a" * 64
+        self.assertTrue(manifest.validate(data))
+
+    def test_dirty_tree_is_rejected(self):
+        data = build_dir_manifest()
+        data["build"]["dirty"] = True
+        self.assertTrue(manifest.validate(data))
+
+    def test_branch_version_must_match_commit(self):
+        data = build_dir_manifest(commit="a" * 40, version="main-dec55ca3")
+        self.assertTrue(manifest.validate(data))
+
+    def test_build_block_is_forbidden_for_release_url(self):
+        data = base_manifest()
+        data["build"] = build_dir_manifest()["build"]
+        self.assertTrue(manifest.validate(data))
+
+    def test_build_dir_requires_absolute_path(self):
+        data = build_dir_manifest()
+        data["artifact"]["path"] = "build/dist"
+        self.assertTrue(manifest.validate(data))
+
+    def test_image_must_be_digest_pinned(self):
+        data = build_dir_manifest()
+        data["build"]["image"] = "curvine/curvine-tests:rocky9"
+        self.assertTrue(manifest.validate(data))
 
 
 class PortDerivationTest(unittest.TestCase):

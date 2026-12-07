@@ -43,16 +43,15 @@
     "artifact": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["source", "version", "sha256", "arch"],
+      "required": ["source", "version", "arch"],
       "properties": {
         "source": {
-          "enum": ["release_url", "file"],
-          "description": "release_url: download from GitHub Releases (or a mirror) and cache under <state_root>/artifacts/<version>/<sha256>/. file: use a local tarball."
+          "enum": ["release_url", "file", "build_dir"],
+          "description": "release_url: download from GitHub Releases (or a mirror) and cache under <state_root>/artifacts/<version>/<sha256>/. file: use a local tarball. build_dir: use an existing build/dist produced by build.sh; nothing is downloaded, extracted or copied."
         },
         "version": {
           "type": "string",
-          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$",
-          "description": "Explicit release version without a leading v, e.g. 0.6.1-alpha. latest/main/branch names are rejected."
+          "description": "release_url/file: explicit semver without a leading v, e.g. 0.6.1-alpha. build_dir also accepts the git-derived <branch>-<commit> form (e.g. main-dec55ca3); latest/main/branch names without a commit are rejected."
         },
         "url": {
           "type": "string",
@@ -61,12 +60,12 @@
         },
         "path": {
           "$ref": "#/$defs/absPath",
-          "description": "Required when source=file."
+          "description": "Required when source=file (tarball) or source=build_dir (directory containing build-version)."
         },
         "sha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$",
-          "description": "Mandatory digest. There is no skip-verification switch."
+          "description": "Required for release_url/file; forbidden for build_dir because a directory has no stable single digest. There is no skip-verification switch."
         },
         "arch": {
           "const": "x86_64",
@@ -76,13 +75,67 @@
       "allOf": [
         {
           "if": { "properties": { "source": { "const": "release_url" } }, "required": ["source"] },
-          "then": { "required": ["url"], "not": { "required": ["path"] } }
+          "then": {
+            "required": ["url", "sha256"],
+            "not": { "required": ["path"] },
+            "properties": {
+              "version": { "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" }
+            }
+          }
         },
         {
           "if": { "properties": { "source": { "const": "file" } }, "required": ["source"] },
-          "then": { "required": ["path"], "not": { "required": ["url"] } }
+          "then": {
+            "required": ["path", "sha256"],
+            "not": { "required": ["url"] },
+            "properties": {
+              "version": { "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "source": { "const": "build_dir" } }, "required": ["source"] },
+          "then": {
+            "required": ["path"],
+            "not": { "anyOf": [{ "required": ["url"] }, { "required": ["sha256"] }] },
+            "properties": {
+              "version": {
+                "anyOf": [
+                  { "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
+                  { "pattern": "^[a-z0-9][a-z0-9._-]*-[0-9a-f]{7,40}$" }
+                ]
+              }
+            }
+          }
         }
       ]
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit", "image", "toolchain", "dirty"],
+      "description": "Provenance for source=build_dir. Forbidden for release_url/file.",
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "Full commit being tested; must match the commit= line in build-version and the artifact.version suffix when the branch form is used."
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[^@\\s]+@sha256:[0-9a-f]{64}$",
+          "description": "Build/test image pinned by digest; mutable tags alone are not reproducible evidence."
+        },
+        "toolchain": {
+          "type": "string",
+          "minLength": 1,
+          "description": "rustc -Vv first line, so compiler differences are visible in reports."
+        },
+        "dirty": {
+          "const": false,
+          "description": "Must be false; nightly lanes reject an unclean tree."
+        }
+      }
     },
     "ports": {
       "type": "object",
@@ -197,6 +250,22 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "artifact": { "properties": { "source": { "const": "build_dir" } }, "required": ["source"] } },
+        "required": ["artifact"]
+      },
+      "then": { "required": ["build"] }
+    },
+    {
+      "if": {
+        "properties": { "artifact": { "properties": { "source": { "enum": ["release_url", "file"] } }, "required": ["source"] } },
+        "required": ["artifact"]
+      },
+      "then": { "not": { "required": ["build"] } }
+    }
+  ],
   "$defs": {
     "absPath": {
       "type": "string",
