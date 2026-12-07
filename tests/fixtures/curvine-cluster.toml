@@ -1,0 +1,37 @@
+# Trimmed copy of curvine/etc/curvine-cluster.toml for config_patch tests.
+
+[master]
+meta_dir = "testing/meta"
+log = { level = "info", log_dir = "logs", file_name = "master.log" }
+
+[mds]
+enabled = false
+rpc_port = 8998
+web_port = 9004
+
+[journal]
+journal_addrs = [
+    {id = 1, hostname = "localhost", port = 8996}
+]
+journal_dir = "testing/journal"
+
+[worker]
+weight = 1
+data_dir = [
+    "[DISK]testing/data",
+]
+log = { level = "info", log_dir = "logs", file_name = "worker.log" }
+
+[client]
+master_addrs = [{hostname = "localhost", port = 8995}]
+
+[fuse]
+attr_timeout = "1s"
+entry_timeout = "1s"
+negative_timeout = 0
+log = { level = "info", log_dir = "logs", file_name = "fuse.log" }
+
+[log]
+level = "info"
+log_dir = "logs"
+file_name = "curvine.log"
