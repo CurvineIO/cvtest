@@ -4,16 +4,42 @@
 
 ## 矩阵
 
-| curvine 版本 | release 资产名 | manifest schema | cluster/run schema | 最低 cvtest 版本 | 状态 / 已知问题 |
+| curvine 版本 | release 资产名 | manifest schema | cluster schema / run schema | 最低 cvtest 版本 | 状态 / 已知问题 |
 | --- | --- | --- | --- | --- | --- |
-| 0.6.1-alpha | `curvine-0.6.1-alpha-linux-x86_64.tar.gz` | 1 | 1 | 待 P1 首个 tag 回填 | P1 基线；见下方注意事项 |
+| 0.6.1-alpha | `curvine-0.6.1-alpha-linux-x86_64.tar.gz` | 1 | 1 / 2 | 待 P1 首个 tag 回填 | release/file 基线；见下方注意事项 |
+| main 每晚构建（`build_dir`） | —（原地使用 `build/dist`） | 1 | 1 / 2 | 待 nightly lane 验证 | 版本为 `<branch>-<short commit>`，溯源见 `build` 块 |
 
-- 资产名由 `build/version.sh` 的 `get_package_version` 决定：release CI 用 `BUILD_VERSION`（tag 去掉 `v`），本地构建用 git 身份（分支/标签 + 短 commit），因此本地产物名可能与矩阵行不一致。**只接受 release 资产**。
-- `build-version`（包内文件）中 `version=` 是 release 版本（`--version` 与兼容检查使用），`package_version=` 是资产身份。deploy 要求 `artifact.version == package_version`，并记录 `build_version == version`。
-- 资产 SHA256 必须与发布方提供的 digest 一致；来源与优先级见下文「V2 决议」。
-- `source=file` 只允许本地/开发验收；CI lane 与定时运行必须使用 `source=release_url`。
+- 资产名由 `build/version.sh` 的 `get_package_version` 决定：release CI 用
+  `BUILD_VERSION`（tag 去掉 `v`），git 源码树用 git 身份（分支/标签 + 短 commit），
+  非 git 源码树才回退到 Cargo 版本。**release/file 只接受已发布资产**；`build_dir`
+  接受带 git 溯源的本地/容器内构建。
+- `build-version`（包内文件）中 `version=` 是 release 版本（`--version` 与兼容检查使用），
+  `package_version=` 是制品身份。三种 source 都要求 `artifact.version == package_version`；
+  deploy 记录 `build_version == version`。
+- `build_dir` 还要求 `build-version` 的 `commit` 是 `build.commit` 的前缀，且目录内
+  `lib/curvine-fuse`（`fuse.enabled=true` 时）与 `conf/curvine-cluster.toml` 齐备。
+  容器内构建必须能访问 git 身份（如 `safe.directory`），否则 `commit=unknown`，deploy
+  会以 `phase=build` / `build_version_unreadable` 拒绝。
+- SHA256 只用于 `release_url`/`file`，必须与发布方提供的 digest 一致；`build_dir`
+  不计算目录摘要，溯源靠完整 commit + 固定镜像 digest，见下文「制品来源」与「V2 决议」。
+- `source=file` 只允许本地/开发验收；CI/定时运行按 lane 选择：release lane 用
+  `source=release_url`，main 每晚 lane 用 `source=build_dir`。
+
+## 制品来源（2026-12-07）
+
+| source | 用途 | artifact 必填 | 溯源 |
+| --- | --- | --- | --- |
+| `release_url` | release lane、定时验收 | `url`、`sha256`、`arch` | 版本 + sha256 |
+| `file` | 本地/开发验收 | `path`、`sha256`、`arch` | 版本 + sha256 |
+| `build_dir` | main 每晚构建 | `path`（绝对路径）、`arch`；禁止 `sha256` | 版本 + `build.commit` + `build.image` |
+
+`build_dir` 直接使用已存在的构建目录，不下载、不打 tar、不算目录摘要、不复制安装；
+teardown/clean 不得删除该目录。manifest 顶层 `build` 块（`commit` 40 hex、镜像
+`ref@sha256:<64>`、`toolchain`、`dirty=false`）只允许出现在 `build_dir`。
 
 ## V2 决议：制品 digest 来源（2026-12-04）
+
+本节只适用于 `release_url`/`file`；`build_dir` 不使用 `sha256`。
 
 `manifest.artifact.sha256` 是**期望值**，不是观测值；deploy 运行期只负责下载后核对，
 不推断也不提升来源可信度。期望值按以下优先级取得，前一级不可用才降级：
@@ -37,7 +63,18 @@
 
 ## 拒绝不固定版本（X8 双保险）
 
-1. **cvtest deploy 内校验**：`artifact.version` 必须匹配 semver（含预发布后缀），`latest`/`main`/分支名直接拒绝；`schema_version != 1` 拒绝；解压后 `package_version` 与 manifest 不一致拒绝（`artifact_version_mismatch`）。
+1. **cvtest deploy 内校验**：
+   - `release_url`/`file`：`artifact.version` 必须是 semver（含预发布后缀），
+     `latest`/`main`/分支名直接拒绝；必须提供 `sha256`；解压后 `package_version`
+     或 `version` 与 manifest 不一致拒绝（`artifact_version_mismatch`）。
+   - `build_dir`：`artifact.version` 必须是 semver 或 `<branch>-<7..40 hex commit>`；
+     分支形态的 commit 后缀必须与 `build.commit` 前缀一致；`build.commit` 必须是
+     40 hex，`build.image` 必须 digest 固定，`build.dirty` 必须为 false；禁止 `sha256`。
+     `build-version` 缺失/不可解析，或 `package_version`、`commit` 与 manifest 不符，
+     以 `build_version_unreadable` 拒绝；目录不完整或缺少 FUSE 二进制以
+     `artifact_extract_failed` 拒绝。
+   - deploy manifest 与 cluster 的 `schema_version` 固定为 1，其他值拒绝；
+     `run.json` 读取端接受 1 和 2，写端一律写 2。
 2. **编排层兜底**：`cvdeploy` 在调用套件前执行同一组检查，失败则不启动部署，把检查结果写入 run 目录。两道 lint 结果任一失败都不得进入套件执行。
 
 ## 环境门槛（P1）
@@ -57,4 +94,7 @@
 ## 变更流程
 
 - curvine 发版后由执行者生成“矩阵 bump” PR（清单行 + 若有变化则 schema 版本），并附 checklist（T4）。
-- `run.json` v1 已冻结：后续只允许新增字段，不改语义；语义变化必须提升 `schema_version` 并新增矩阵行。
+- `run.json` 当前写 v2：新增 `build` 溯源块与 `build_failed` 状态；读取端仍兼容 v1。
+  v1 行保持冻结，不再扩展；后续语义变化必须提升 `schema_version` 并新增矩阵行。
+- deploy manifest 与 cluster 保持 v1：cluster 的 `artifact` 只新增可选 `build` 字段，
+  不改既有字段语义。
