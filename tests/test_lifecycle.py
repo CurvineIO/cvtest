@@ -1,5 +1,5 @@
-import json
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -90,8 +90,6 @@ class TeardownTest(unittest.TestCase):
 
     def tearDown(self):
         os.environ.pop("CVDEPLOY_STATE_ROOT", None)
-        import shutil
-
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_order_is_fuse_umount_worker_master(self):
@@ -222,8 +220,6 @@ class ResetPolicyTest(unittest.TestCase):
 
     def tearDown(self):
         os.environ.pop("CVDEPLOY_STATE_ROOT", None)
-        import shutil
-
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_reuse_with_changed_manifest_fails_preflight(self):
@@ -275,8 +271,6 @@ class CleanTest(unittest.TestCase):
 
     def tearDown(self):
         os.environ.pop("CVDEPLOY_STATE_ROOT", None)
-        import shutil
-
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_clean_removes_work_dir(self):
