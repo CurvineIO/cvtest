@@ -128,6 +128,37 @@ class ArchiveServiceLogsTest(unittest.TestCase):
             )
 
 
+class RotateServiceLogsTest(unittest.TestCase):
+    def test_truncates_sources_after_copying(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = os.path.join(tmp, "logs")
+            run_dir = os.path.join(tmp, "run")
+            os.makedirs(logs)
+            os.makedirs(run_dir)
+            with open(os.path.join(logs, "audit.log"), "w", encoding="utf-8") as handle:
+                handle.write("audit lines\n")
+
+            archived = runner._archive_service_logs(logs, run_dir)
+            problems = []
+            runner._rotate_service_logs(logs, archived, problems.append)
+
+            self.assertEqual(problems, [])
+            self.assertEqual(os.path.getsize(os.path.join(logs, "audit.log")), 0)
+            with open(
+                os.path.join(run_dir, "logs", "services", "audit.log"), "r", encoding="utf-8"
+            ) as handle:
+                self.assertEqual(handle.read(), "audit lines\n")
+
+    def test_missing_source_is_logged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            problems = []
+            runner._rotate_service_logs(
+                tmp, [os.path.join("logs", "services", "absent.log")], problems.append
+            )
+            self.assertEqual(len(problems), 1)
+            self.assertIn("absent.log", problems[0])
+
+
 class RunnerFlowTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -187,7 +218,7 @@ class RunnerFlowTest(unittest.TestCase):
         os.chmod(path, 0o755)
         return path
 
-    def _run(self, code, up_error=None, down_error=None, keep_cluster=False):
+    def _run(self, code, up_error=None, down_error=None, keep_cluster=False, cleanup=None):
         data = self._manifest()
         ports = {
             "master_rpc": 18995,
@@ -219,7 +250,9 @@ class RunnerFlowTest(unittest.TestCase):
                 )
             else:
                 stack.enter_context(
-                    mock.patch.object(runner.lifecycle, "down", return_value=self._cleanup())
+                    mock.patch.object(
+                        runner.lifecycle, "down", return_value=cleanup or self._cleanup()
+                    )
                 )
             stack.enter_context(mock.patch.dict(os.environ, {"STUB_ARGV": self.argv_log}))
             result = runner.run(
@@ -232,7 +265,7 @@ class RunnerFlowTest(unittest.TestCase):
         return result, data
 
     def test_deploy_failure_is_recorded_and_tears_down(self):
-        (code, result, run_dir), _ = self._run(
+        (code, result, run_dir), data = self._run(
             0, up_error=lifecycle.DeployFailure("readiness", "startup_timeout", "boom")
         )
         self.assertEqual(code, 1)
@@ -247,6 +280,12 @@ class RunnerFlowTest(unittest.TestCase):
         self.assertIn(os.path.join("logs", "services", "master.out"), result["artifacts"])
         self.assertTrue(os.path.isfile(os.path.join(run_dir, "logs", "deploy.log")))
         self.assertEqual(runner.exit_code(result), 1)
+        source_log = os.path.join(data["dirs"]["logs"], "master.out")
+        self.assertEqual(os.path.getsize(source_log), 0)
+        with open(
+            os.path.join(run_dir, "logs", "services", "master.out"), "r", encoding="utf-8"
+        ) as handle:
+            self.assertEqual(handle.read(), "service log\n")
 
     def test_aborted_suite_maps_to_exit_2_and_passes_mount(self):
         (code, result, _), data = self._run(2)
@@ -267,12 +306,22 @@ class RunnerFlowTest(unittest.TestCase):
         self.assertEqual(result["failure_attribution"]["reason"], "suite_failed")
 
     def test_keep_cluster_skips_teardown(self):
-        (code, result, _), _ = self._run(
+        (code, result, _), data = self._run(
             0, down_error=AssertionError("teardown must not run"), keep_cluster=True
         )
         self.assertEqual(code, 0)
         self.assertEqual(result["status"], "passed")
         self.assertNotIn("teardown", [entry["name"] for entry in result["deploy"]])
+        source_log = os.path.join(data["dirs"]["logs"], "master.out")
+        self.assertGreater(os.path.getsize(source_log), 0)
+
+    def test_incomplete_teardown_keeps_service_logs(self):
+        cleanup = dict(self._cleanup(), processes_left=1)
+        (code, result, _), data = self._run(0, cleanup=cleanup)
+        self.assertEqual(code, 1)
+        self.assertEqual(result["failure_attribution"]["reason"], "cleanup_incomplete")
+        source_log = os.path.join(data["dirs"]["logs"], "master.out")
+        self.assertGreater(os.path.getsize(source_log), 0)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@
   相同）必须重新解压。`fuse.enabled=true` 时解压结果缺少 `lib/curvine-fuse` 按
   `artifact_extract_failed` 处理。
 - 单实例：`<state_root>/deploy.lock` 上 `flock -n`；同 `instance.id` 已有活动状态时返回 `state_conflict`。
-- 证据目录沿用共享 `runs/`；root 写入，`UMask=0022`，文件 0644、目录 0755。服务自身日志在退出前复制到 run 目录，保证 `artifacts[]` 可搬移。
+- 证据目录沿用共享 `runs/`；root 写入，`UMask=0022`，文件 0644、目录 0755。服务自身日志在退出前复制到 run 目录，保证 `artifacts[]` 可搬移；复制完成后截断源文件，使每次证据只含本次运行日志。
 
 ## 2. 状态机
 
@@ -176,7 +176,9 @@ mount/data_path 记为 ok=true 且注明未验证；声明 `requires_mount` 的�
 └── suites/<tool>-<suite>.log
 ```
 
-`run.json.artifacts[]` 全部相对 run 目录，目录整体可搬移/归档。
+`run.json.artifacts[]` 全部相对 run 目录，目录整体可搬移/归档。`logs/services/` 归档后
+源文件立即截断（copy-then-truncate）；teardown 未完成（仍有残留进程）或 `--keep-cluster`
+时跳过截断，避免从仍在写入的服务手中丢日志。
 
 ## 12. P1 非目标
 

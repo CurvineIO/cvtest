@@ -173,6 +173,16 @@ def _archive_service_logs(logs_dir, run_dir):
     return archived
 
 
+def _rotate_service_logs(logs_dir, archived, log):
+    """Truncate archived sources so each run only snapshots its own logs."""
+    for rel in archived:
+        path = os.path.join(logs_dir, os.path.basename(rel))
+        try:
+            os.truncate(path, 0)
+        except OSError as exc:
+            log("cannot truncate %s: %s" % (path, exc))
+
+
 def run(manifest_path, suite, cvtest_bin="cvtest", runs_dir=None, keep_cluster=False, log=None):
     """Deploy, execute one suite, tear down, and write run.json.
 
@@ -278,7 +288,12 @@ def run(manifest_path, suite, cvtest_bin="cvtest", runs_dir=None, keep_cluster=F
 
     paths = lifecycle.instance_paths(data)
     artifacts = ["logs/deploy.log"]
-    artifacts += _archive_service_logs(paths["logs"], run_dir)
+    archived = _archive_service_logs(paths["logs"], run_dir)
+    artifacts += archived
+    # Rotate only once teardown is complete: the archive is the evidence of
+    # record, and truncating under a still-running writer would lose data.
+    if not keep_cluster and cleanup["processes_left"] == 0:
+        _rotate_service_logs(paths["logs"], archived, log)
     if os.path.exists(paths["cluster"]):
         shutil.copy2(paths["cluster"], os.path.join(run_dir, "cluster.json"))
         artifacts.append("cluster.json")
