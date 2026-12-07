@@ -254,6 +254,12 @@ if suite.get("success_rate") != 1.0:
 for artifact in run.get("artifacts", []):
     if not os.path.exists(os.path.join(run_dir, artifact)):
         die("missing artifact %s" % artifact)
+artifacts = run.get("artifacts") or []
+if "logs/deploy.log" not in artifacts:
+    die("logs/deploy.log is not listed in artifacts")
+service_prefix = os.path.join("logs", "services") + os.sep
+if not any(path.startswith(service_prefix) for path in artifacts):
+    die("no service logs were archived under logs/services")
 
 with open(os.path.join(run_dir, "cluster.json"), "r", encoding="utf-8") as handle:
     cluster = json.load(handle)

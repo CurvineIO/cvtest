@@ -101,6 +101,33 @@ class ExitCodeTest(unittest.TestCase):
         self.assertEqual(runner.exit_code(self._result("aborted", "suite", "suite_aborted")), 2)
 
 
+class ArchiveServiceLogsTest(unittest.TestCase):
+    def test_copies_regular_files_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = os.path.join(tmp, "logs")
+            run_dir = os.path.join(tmp, "run")
+            os.makedirs(logs)
+            os.makedirs(run_dir)
+            with open(os.path.join(logs, "master.out"), "w", encoding="utf-8") as handle:
+                handle.write("master\n")
+            os.makedirs(os.path.join(logs, "nested"))
+            os.symlink(os.path.join(logs, "master.out"), os.path.join(logs, "link.out"))
+
+            archived = runner._archive_service_logs(logs, run_dir)
+
+            self.assertEqual(archived, [os.path.join("logs", "services", "master.out")])
+            with open(
+                os.path.join(run_dir, "logs", "services", "master.out"), "r", encoding="utf-8"
+            ) as handle:
+                self.assertEqual(handle.read(), "master\n")
+
+    def test_missing_logs_dir_is_not_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(
+                runner._archive_service_logs(os.path.join(tmp, "absent"), tmp), []
+            )
+
+
 class RunnerFlowTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -170,6 +197,10 @@ class RunnerFlowTest(unittest.TestCase):
             "worker_web": 19002,
         }
         stub = self._stub(code)
+        service_logs = data["dirs"]["logs"]
+        os.makedirs(service_logs, exist_ok=True)
+        with open(os.path.join(service_logs, "master.out"), "w", encoding="utf-8") as handle:
+            handle.write("service log\n")
         from contextlib import ExitStack
 
         with ExitStack() as stack:
@@ -212,6 +243,9 @@ class RunnerFlowTest(unittest.TestCase):
         )
         self.assertEqual(result["suites"], [])
         self.assertTrue(os.path.exists(os.path.join(run_dir, "run.json")))
+        self.assertIn("logs/deploy.log", result["artifacts"])
+        self.assertIn(os.path.join("logs", "services", "master.out"), result["artifacts"])
+        self.assertTrue(os.path.isfile(os.path.join(run_dir, "logs", "deploy.log")))
         self.assertEqual(runner.exit_code(result), 1)
 
     def test_aborted_suite_maps_to_exit_2_and_passes_mount(self):

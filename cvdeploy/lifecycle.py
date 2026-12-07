@@ -484,9 +484,19 @@ def _start(name, argv, cwd, out_path, env):
     return {"name": name, "pid": popen.pid, "pgid": popen.pid, "started_at": now_iso()}, popen
 
 
-def _stop_group(pgid, timeout, log):
+def _stop_group(pgid, timeout, log, expected_comm=None):
     if not pgid:
         return True
+    # cluster.json survives reboots; after a restart the pgid may belong to an
+    # unrelated process group. Only signal it when the leader's comm still
+    # matches the recorded service, otherwise report incomplete cleanup.
+    leader_comm = _comm(pgid)
+    if expected_comm and leader_comm and leader_comm != expected_comm:
+        log(
+            "pgid %s belongs to %s, expected %s; refusing to signal"
+            % (pgid, leader_comm, expected_comm)
+        )
+        return False
     try:
         os.killpg(pgid, signal.SIGTERM)
     except ProcessLookupError:
@@ -856,7 +866,7 @@ def _down_internal(manifest, paths, cluster, log):
 
     fuse_proc = processes.get("fuse")
     owns_mount = fuse_proc is not None
-    if fuse_proc and not _stop_group(fuse_proc.get("pgid"), timeout, log):
+    if fuse_proc and not _stop_group(fuse_proc.get("pgid"), timeout, log, "curvine-fuse"):
         first_reason = first_reason or ("stop_timeout", "fuse did not stop")
 
     if owns_mount and not _umount(manifest["instance"]["mount_path"], timeout, log):
@@ -864,7 +874,7 @@ def _down_internal(manifest, paths, cluster, log):
 
     for name in ("worker", "master"):
         proc = processes.get(name)
-        if proc and not _stop_group(proc.get("pgid"), timeout, log):
+        if proc and not _stop_group(proc.get("pgid"), timeout, log, "curvine-server"):
             first_reason = first_reason or ("stop_timeout", "%s did not stop" % name)
 
     left = [proc for proc in cluster.get("processes", []) if _alive(proc["pid"])]

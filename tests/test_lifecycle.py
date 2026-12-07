@@ -1,6 +1,7 @@
 import os
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -98,7 +99,7 @@ class TeardownTest(unittest.TestCase):
         lifecycle._write_cluster(paths, cluster)
         calls = []
 
-        def stop(pgid, timeout, log):
+        def stop(pgid, timeout, log, expected_comm=None):
             calls.append(("stop", pgid))
             return True
 
@@ -139,7 +140,7 @@ class TeardownTest(unittest.TestCase):
         paths, cluster = make_cluster(manifest)
         lifecycle._write_cluster(paths, cluster)
 
-        def stop(pgid, timeout, log):
+        def stop(pgid, timeout, log, expected_comm=None):
             return pgid != 100  # fuse refuses to stop
 
         with mock.patch.object(lifecycle, "_stop_group", side_effect=stop), mock.patch.object(
@@ -193,6 +194,26 @@ class TeardownTest(unittest.TestCase):
 
         self.assertEqual(lifecycle.read_cluster(paths)["transitions"], transitions)
 
+    def test_stop_passes_expected_service_names(self):
+        manifest = make_manifest(self.tmp)
+        paths, cluster = make_cluster(manifest)
+        lifecycle._write_cluster(paths, cluster)
+        seen = {}
+
+        def stop(pgid, timeout, log, expected_comm=None):
+            seen[pgid] = expected_comm
+            return True
+
+        with mock.patch.object(lifecycle, "_stop_group", side_effect=stop), mock.patch.object(
+            lifecycle, "_umount", return_value=True
+        ), mock.patch.object(lifecycle, "_alive", return_value=False):
+            lifecycle._down_internal(manifest, paths, cluster, lifecycle._Log())
+
+        self.assertEqual(
+            seen,
+            {100: "curvine-fuse", 101: "curvine-server", 102: "curvine-server"},
+        )
+
     def test_unrecorded_mount_is_never_unmounted(self):
         manifest = make_manifest(self.tmp)
         paths = lifecycle.instance_paths(manifest)
@@ -211,6 +232,46 @@ class TeardownTest(unittest.TestCase):
         ), mock.patch.object(lifecycle.subprocess, "run") as run:
             self.assertFalse(lifecycle._umount("/x", 5, lifecycle._Log()))
         run.assert_not_called()
+
+
+class StopGroupTest(unittest.TestCase):
+    def _run_named(self, name):
+        if name is None:
+            return subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = os.path.join(tmp, name)
+        shutil.copy2("/bin/sleep", path)
+        return subprocess.Popen([path, "30"], start_new_session=True)
+
+    def _kill(self, proc):
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+
+    def test_refuses_to_signal_mismatched_comm(self):
+        proc = self._run_named(None)
+        self.addCleanup(self._kill, proc)
+        self.assertFalse(
+            lifecycle._stop_group(proc.pid, 1, lifecycle._Log(), "curvine-server")
+        )
+        self.assertIsNone(proc.poll())
+
+    def test_signals_matching_comm(self):
+        proc = self._run_named("curvine-server")
+        self.addCleanup(self._kill, proc)
+        self.assertTrue(
+            lifecycle._stop_group(proc.pid, 5, lifecycle._Log(), "curvine-server")
+        )
+        self.assertIsNotNone(proc.poll())
+
+    def test_absent_group_is_not_an_error(self):
+        proc = self._run_named(None)
+        pid = proc.pid
+        self._kill(proc)
+        self.assertTrue(
+            lifecycle._stop_group(pid, 1, lifecycle._Log(), "curvine-server")
+        )
 
 
 class ResetPolicyTest(unittest.TestCase):

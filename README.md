@@ -19,6 +19,7 @@ schemas/                   # frozen v1 contract schemas
 docs/                      # deploy contract (D1) and compatibility matrix (D2)
 manifests/                 # P1 lane manifest (D3) + example deploy manifest
 lanes/lane-b.sh            # deploy -> suite -> teardown wrapper
+lanes/lane-b-stop.sh       # best-effort down, wired as the unit's ExecStopPost
 systemd/                   # Lane B root oneshot unit and daily timer
 config/lane-b.env.example  # environment template for the root unit
 tests/                     # stdlib unittest suite (tests/run.sh)
@@ -184,7 +185,9 @@ sudo ./lanes/lane-b.sh
 Exit codes: `0` all passed, `1` deploy/suite operation failure, `2` usage or
 environment (invalid manifest, failed preflight). The scheduled path uses the
 root oneshot unit and daily timer in `systemd/curvine-lane-b.*` with
-`config/lane-b.env.example` as the environment template.
+`config/lane-b.env.example` as the environment template. The unit's
+`ExecStopPost` runs `lanes/lane-b-stop.sh`, so a timeout kill or cancellation
+still releases the state lock and stops leftover processes/mounts.
 
 ## JSON contract
 

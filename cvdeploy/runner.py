@@ -155,6 +155,24 @@ def _describe_failure(exc):
     return {"phase": exc.phase, "reason": exc.reason, "message": exc.message or exc.reason}
 
 
+def _archive_service_logs(logs_dir, run_dir):
+    """Copy service logs into the run directory; return their relative paths."""
+    target = os.path.join(run_dir, "logs", "services")
+    archived = []
+    try:
+        names = sorted(os.listdir(logs_dir))
+    except OSError:
+        return archived
+    for name in names:
+        source = os.path.join(logs_dir, name)
+        if os.path.islink(source) or not os.path.isfile(source):
+            continue
+        os.makedirs(target, exist_ok=True)
+        shutil.copy2(source, os.path.join(target, name))
+        archived.append(os.path.join("logs", "services", name))
+    return archived
+
+
 def run(manifest_path, suite, cvtest_bin="cvtest", runs_dir=None, keep_cluster=False, log=None):
     """Deploy, execute one suite, tear down, and write run.json.
 
@@ -166,7 +184,11 @@ def run(manifest_path, suite, cvtest_bin="cvtest", runs_dir=None, keep_cluster=F
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runs"
     )
     run_id, run_dir = _run_dir(base, data["instance"]["id"])
-    log = log or lifecycle._Log(os.path.join(run_dir, "deploy.log"))
+    logs_dir = os.path.join(run_dir, "logs")
+    os.makedirs(logs_dir)
+    deploy_log = os.path.join(logs_dir, "deploy.log")
+    open(deploy_log, "a", encoding="utf-8").close()
+    log = log or lifecycle._Log(deploy_log)
     started_at = now_iso()
 
     stages = {}
@@ -254,8 +276,9 @@ def run(manifest_path, suite, cvtest_bin="cvtest", runs_dir=None, keep_cluster=F
                 % (cleanup["processes_left"], cleanup["mounts_left"]),
             }
 
-    artifacts = ["deploy.log"]
     paths = lifecycle.instance_paths(data)
+    artifacts = ["logs/deploy.log"]
+    artifacts += _archive_service_logs(paths["logs"], run_dir)
     if os.path.exists(paths["cluster"]):
         shutil.copy2(paths["cluster"], os.path.join(run_dir, "cluster.json"))
         artifacts.append("cluster.json")

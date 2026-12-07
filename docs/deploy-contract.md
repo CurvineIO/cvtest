@@ -135,7 +135,10 @@ mount/data_path 记为 ok=true 且注明未验证；声明 `requires_mount` 的�
 ## 7. 拆除与清理保证
 
 - 顺序：fuse 停止 → `umount <mount_path>` → worker → master。
-- 每个服务以独立进程组启动（`setsid`），记录 `pgid`；停止先 `kill -TERM -<pgid>`，超时后 `kill -KILL -<pgid>`，再校验 `/proc/<pid>` 消失。
+- 每个服务以独立进程组启动（`setsid`），记录 `pgid`；停止前先核对 `/proc/<pgid>/comm`
+  与记录的服务名（`curvine-server`/`curvine-fuse`），重启后 pgid 被复用则**不发信号**并按
+  `cleanup_incomplete` 处理；匹配时先 `kill -TERM -<pgid>`，超时后 `kill -KILL -<pgid>`，
+  再校验 `/proc/<pid>` 消失。
 - **禁止** `pkill -f curvine`、`pkill -9 -f curvine` 等按名字全局杀进程（`local-cluster.sh force` 的做法不得复用）。
 - umount 前校验归属：mountinfo 中目标路径的 fstype 必须是 fuse，来源必须是本实例记录的 fuse 进程；不匹配则 `umount_failed`，不动他人挂载。`/`、`/proc`、`/sys`、`/dev`、状态根本身列为拒绝路径。
 - `down` 结束必须满足：无残留 pid、无残留挂载；`clean` 额外满足 `work_dir` 已删除且位于状态根内。
