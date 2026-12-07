@@ -886,7 +886,9 @@ def _down_internal(manifest, paths, cluster, log):
             _fail(paths, cluster, "teardown", reason, message, log)
     elif not already_failed:
         cluster.pop("failure", None)
-        _transition(cluster, "stopped", log=log)
+        # down on an already stopped instance is a no-op, not a self-transition.
+        if cluster.get("state") != "stopped":
+            _transition(cluster, "stopped", log=log)
         _write_cluster(paths, cluster, log)
     else:
         _write_cluster(paths, cluster, log)
