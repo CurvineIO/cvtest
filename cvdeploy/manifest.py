@@ -1,0 +1,227 @@
+"""Loader, validator and derivations for the deploy manifest (schema_version 1)."""
+
+import json
+import re
+
+SCHEMA_VERSION = 1
+
+_VERSION_RE = re.compile(
+    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$"
+)
+_FORBIDDEN_VERSIONS = {"latest", "main", "master", "head"}
+_FORBIDDEN_MOUNT_PREFIXES = ("--mnt-path", "--conf")
+
+
+class ManifestError(Exception):
+    def __init__(self, errors):
+        self.errors = list(errors)
+        super().__init__("; ".join(self.errors))
+
+
+def _is_abs_path(value):
+    return (
+        isinstance(value, str)
+        and value.startswith("/")
+        and len(value) >= 2
+        and not re.search(r"(^|/)\.\.(/|$)", value)
+    )
+
+
+def _check_keys(obj, where, required, optional=()):
+    errors = []
+    if not isinstance(obj, dict):
+        return ["%s must be an object" % where]
+    allowed = set(required) | set(optional)
+    for key in required:
+        if key not in obj:
+            errors.append("%s.%s is required" % (where, key))
+    for key in obj:
+        if key not in allowed:
+            errors.append("%s.%s is not allowed" % (where, key))
+    return errors
+
+
+def _check_abs(obj, where, key, errors):
+    if key not in obj:
+        return
+    if not _is_abs_path(obj[key]):
+        errors.append("%s.%s must be an absolute path without '..'" % (where, key))
+
+
+def _check_port(obj, where, key, errors):
+    if key not in obj:
+        return
+    value = obj[key]
+    if not isinstance(value, int) or isinstance(value, bool) or not 1024 <= value <= 65535:
+        errors.append("%s.%s must be an integer in 1024..65535" % (where, key))
+
+
+def validate(data):
+    """Return a list of human-readable errors; empty means valid."""
+    errors = _check_keys(
+        data,
+        "manifest",
+        ["schema_version", "instance", "artifact", "ports", "dirs", "fuse", "timeouts"],
+        ["env"],
+    )
+    if errors:
+        return errors
+
+    if data.get("schema_version") != SCHEMA_VERSION:
+        errors.append("schema_version must be %d" % SCHEMA_VERSION)
+
+    inst = data.get("instance")
+    errors += _check_keys(
+        inst, "instance", ["id", "work_dir", "mount_path", "worker_count", "reset_policy"]
+    )
+    if isinstance(inst, dict):
+        inst_id = inst.get("id")
+        if not isinstance(inst_id, str) or not re.match(r"^[a-z0-9-]{1,32}$", inst_id or ""):
+            errors.append("instance.id must match [a-z0-9-]{1,32}")
+        _check_abs(inst, "instance", "work_dir", errors)
+        _check_abs(inst, "instance", "mount_path", errors)
+        if inst.get("worker_count") != 1:
+            errors.append("instance.worker_count must be 1 in P1")
+        if inst.get("reset_policy") not in ("reuse", "restart", "clean"):
+            errors.append("instance.reset_policy must be reuse|restart|clean")
+
+    art = data.get("artifact")
+    errors += _check_keys(
+        art, "artifact", ["source", "version", "sha256", "arch"], ["url", "path"]
+    )
+    if isinstance(art, dict):
+        source = art.get("source")
+        version = art.get("version")
+        if source not in ("release_url", "file"):
+            errors.append("artifact.source must be release_url|file")
+        if not isinstance(version, str) or version.lower() in _FORBIDDEN_VERSIONS or not _VERSION_RE.match(version or ""):
+            errors.append("artifact.version must be an explicit semver version (latest/main rejected)")
+        sha = art.get("sha256")
+        if not isinstance(sha, str) or not re.match(r"^[a-f0-9]{64}$", sha or ""):
+            errors.append("artifact.sha256 must be 64 lowercase hex characters")
+        if art.get("arch") != "x86_64":
+            errors.append("artifact.arch must be x86_64")
+        if source == "release_url":
+            if "path" in art:
+                errors.append("artifact.path is not allowed when source=release_url")
+            url = art.get("url")
+            if not isinstance(url, str) or not url.startswith("https://"):
+                errors.append("artifact.url must be an https URL when source=release_url")
+        elif source == "file":
+            if "url" in art:
+                errors.append("artifact.url is not allowed when source=file")
+            _check_abs(art, "artifact", "path", errors)
+            if "path" not in art:
+                errors.append("artifact.path is required when source=file")
+
+    ports = data.get("ports")
+    errors += _check_keys(ports, "ports", ["master_rpc", "worker_rpc", "web"])
+    if isinstance(ports, dict):
+        for key in ("master_rpc", "worker_rpc", "web"):
+            _check_port(ports, "ports", key, errors)
+
+    dirs = data.get("dirs")
+    errors += _check_keys(dirs, "dirs", ["meta", "journal", "worker_data", "logs"])
+    if isinstance(dirs, dict):
+        for key in ("meta", "journal", "logs"):
+            _check_abs(dirs, "dirs", key, errors)
+        worker_data = dirs.get("worker_data")
+        if not isinstance(worker_data, list) or len(worker_data) != 1:
+            errors.append("dirs.worker_data must contain exactly one path in P1")
+        else:
+            for idx, entry in enumerate(worker_data):
+                if not _is_abs_path(entry):
+                    errors.append("dirs.worker_data[%d] must be an absolute path without '..'" % idx)
+
+    if isinstance(inst, dict) and isinstance(dirs, dict):
+        work = inst.get("work_dir")
+        if _is_abs_path(work):
+            prefix = work.rstrip("/") + "/"
+            entries = [(key, dirs.get(key)) for key in ("meta", "journal", "logs")]
+            worker_data = dirs.get("worker_data")
+            if isinstance(worker_data, list):
+                entries += [
+                    ("worker_data[%d]" % idx, entry)
+                    for idx, entry in enumerate(worker_data)
+                ]
+            for key, value in entries:
+                if _is_abs_path(value) and not value.startswith(prefix):
+                    errors.append("dirs.%s must be under instance.work_dir" % key)
+
+    fuse = data.get("fuse")
+    errors += _check_keys(fuse, "fuse", ["enabled"], ["mount_options"])
+    if isinstance(fuse, dict):
+        if not isinstance(fuse.get("enabled"), bool):
+            errors.append("fuse.enabled must be a boolean")
+        options = fuse.get("mount_options")
+        if options is not None:
+            if not isinstance(options, list) or len(options) > 16:
+                errors.append("fuse.mount_options must be a list of at most 16 strings")
+            else:
+                for idx, option in enumerate(options):
+                    if not isinstance(option, str) or not option:
+                        errors.append("fuse.mount_options[%d] must be a non-empty string" % idx)
+                    elif option.startswith(_FORBIDDEN_MOUNT_PREFIXES) or option == "-c" or option.startswith("-c="):
+                        errors.append(
+                            "fuse.mount_options[%d] may not override --mnt-path/--conf/-c" % idx
+                        )
+
+    timeouts = data.get("timeouts")
+    errors += _check_keys(timeouts, "timeouts", ["startup", "readiness", "teardown"])
+    if isinstance(timeouts, dict):
+        limits = {"startup": (10, 3600), "readiness": (10, 3600), "teardown": (5, 600)}
+        for key, (low, high) in limits.items():
+            value = timeouts.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+                errors.append("timeouts.%s must be an integer in %d..%d" % (key, low, high))
+
+    env = data.get("env")
+    if env is not None:
+        errors += _check_keys(env, "env", [], ["RUST_LOG", "RUST_BACKTRACE", "TZ"])
+        if isinstance(env, dict):
+            if "RUST_LOG" in env and not isinstance(env["RUST_LOG"], str):
+                errors.append("env.RUST_LOG must be a string")
+            if "RUST_BACKTRACE" in env and env["RUST_BACKTRACE"] not in ("0", "1", "full"):
+                errors.append("env.RUST_BACKTRACE must be 0|1|full")
+            if "TZ" in env and not isinstance(env["TZ"], str):
+                errors.append("env.TZ must be a string")
+
+    return errors
+
+
+def derive_ports(data):
+    """Expand the three declared ports into the full set and lint conflicts."""
+    ports = data["ports"]
+    derived = {
+        "master_rpc": ports["master_rpc"],
+        "journal_rpc": ports["master_rpc"] + 1,
+        "worker_rpc": ports["worker_rpc"],
+        "master_web": ports["web"],
+        "worker_web": ports["web"] + 1,
+    }
+    errors = []
+    for name, value in derived.items():
+        if not 1024 <= value <= 65535:
+            errors.append("derived port %s=%d is out of range" % (name, value))
+    values = list(derived.values())
+    if len(set(values)) != len(values):
+        errors.append("derived ports conflict: %s" % derived)
+    return derived, errors
+
+
+def load(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except OSError as exc:
+        raise ManifestError(["cannot read manifest %s: %s" % (path, exc)])
+    except ValueError as exc:
+        raise ManifestError(["manifest %s is not valid JSON: %s" % (path, exc)])
+    errors = validate(data)
+    if errors:
+        raise ManifestError(errors)
+    derived, port_errors = derive_ports(data)
+    if port_errors:
+        raise ManifestError(port_errors)
+    return data, derived

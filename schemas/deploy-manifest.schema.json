@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cvtest deploy manifest (schema_version 1)",
+  "description": "Input contract for cvtest deploy. Written by a human or CI and validated by cvtest before any host state is touched.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "instance", "artifact", "ports", "dirs", "fuse", "timeouts"],
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Contract version. Any other value must be rejected; bumping it requires a compatibility-matrix update."
+    },
+    "instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "work_dir", "mount_path", "worker_count", "reset_policy"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,32}$",
+          "description": "Instance identifier. Must be unique per host; a second deploy with the same id is refused unless reset_policy=clean."
+        },
+        "work_dir": {
+          "$ref": "#/$defs/absPath",
+          "description": "Absolute path for this instance. Must live under the cvtest state root (default /var/lib/curvine-cvtest)."
+        },
+        "mount_path": {
+          "$ref": "#/$defs/absPath",
+          "description": "FUSE mount point. If it is already mounted, deploy fails with mount_busy."
+        },
+        "worker_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1,
+          "description": "P1 supports exactly one worker. Multi-worker port/worker_data derivation is a P2 schema change."
+        },
+        "reset_policy": {
+          "enum": ["reuse", "restart", "clean"],
+          "description": "reuse: only rebuild missing processes; restart: stop and start; clean: remove work_dir before deploy. P1 applies this per run; suite-level override is P2."
+        }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "version", "sha256", "arch"],
+      "properties": {
+        "source": {
+          "enum": ["release_url", "file"],
+          "description": "release_url: download from GitHub Releases (or a mirror) and cache under <state_root>/artifacts/<version>/<sha256>/. file: use a local tarball."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$",
+          "description": "Explicit release version without a leading v, e.g. 0.6.1-alpha. latest/main/branch names are rejected."
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://",
+          "description": "Required when source=release_url. Must point at a .tar.gz asset."
+        },
+        "path": {
+          "$ref": "#/$defs/absPath",
+          "description": "Required when source=file."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Mandatory digest. There is no skip-verification switch."
+        },
+        "arch": {
+          "const": "x86_64",
+          "description": "Must match uname -m, otherwise deploy fails with artifact_arch_mismatch."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "source": { "const": "release_url" } }, "required": ["source"] },
+          "then": { "required": ["url"], "not": { "required": ["path"] } }
+        },
+        {
+          "if": { "properties": { "source": { "const": "file" } }, "required": ["source"] },
+          "then": { "required": ["path"], "not": { "required": ["url"] } }
+        }
+      ]
+    },
+    "ports": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["master_rpc", "worker_rpc", "web"],
+      "description": "All ports must be distinct after derivation and free on the host. Port 0 (auto-assign) is not allowed in P1.",
+      "properties": {
+        "master_rpc": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "master.rpc_port. The raft journal port is derived as master_rpc + 1."
+        },
+        "worker_rpc": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "worker.rpc_port."
+        },
+        "web": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "master.web_port. The worker web port is derived as web + 1."
+        }
+      }
+    },
+    "dirs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["meta", "journal", "worker_data", "logs"],
+      "description": "Every directory must be inside instance.work_dir.",
+      "properties": {
+        "meta": {
+          "$ref": "#/$defs/absPath",
+          "description": "master.meta_dir."
+        },
+        "journal": {
+          "$ref": "#/$defs/absPath",
+          "description": "journal.journal_dir."
+        },
+        "worker_data": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": { "$ref": "#/$defs/absPath" },
+          "description": "worker.data_dir entries without the storage-type prefix; deploy writes them back as [DISK]<path>."
+        },
+        "logs": {
+          "$ref": "#/$defs/absPath",
+          "description": "Directory for per-service log files (*.out and internal logs)."
+        }
+      }
+    },
+    "fuse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "When false, suites that declare requires_mount must be refused."
+        },
+        "mount_options": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!--mnt-path|--conf|-c(?:=|$))",
+            "description": "Options are appended to the fuse command line. --mnt-path, --conf and -c are rejected because they would override deployment parameters. cvtest additionally whitelists known flags."
+          }
+        }
+      }
+    },
+    "timeouts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startup", "readiness", "teardown"],
+      "properties": {
+        "startup": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 3600,
+          "default": 180,
+          "description": "Seconds allowed for processes to start and answer their ports."
+        },
+        "readiness": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 3600,
+          "default": 120,
+          "description": "Seconds allowed for the mount and data-path probe."
+        },
+        "teardown": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 600,
+          "default": 60,
+          "description": "Seconds allowed for graceful stop before SIGKILL of the process group."
+        }
+      }
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Whitelisted environment variables for service processes. Arbitrary pass-through is not allowed.",
+      "properties": {
+        "RUST_LOG": { "type": "string" },
+        "RUST_BACKTRACE": { "enum": ["0", "1", "full"] },
+        "TZ": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "absPath": {
+      "type": "string",
+      "pattern": "^/",
+      "minLength": 2,
+      "not": { "pattern": "(^|/)\\.\\.(/|$)" }
+    }
+  }
+}

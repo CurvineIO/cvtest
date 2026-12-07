@@ -1,0 +1,16 @@
+[Unit]
+Description=Curvine Lane B (FUSE deploy + LTP POSIX smoke)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# REPO_DIR, MANIFEST, CVTEST_BIN, RUNS_DIR, CVDEPLOY_STATE_ROOT and SUITE.
+EnvironmentFile=/etc/curvine-ci/lane-b.env
+Nice=10
+# The runner enforces its own per-phase timeouts; this is the outer net for
+# hung I/O on a FUSE mount.
+TimeoutStartSec=2h
+TimeoutStopSec=180s
+SyslogIdentifier=curvine-lane-b
+ExecStart=/bin/bash ${REPO_DIR}/lanes/lane-b.sh

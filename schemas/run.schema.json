@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cvtest run result (schema_version 1)",
+  "description": "One manifest-level aggregation per deploy+suite run. Frozen at v1: later changes may only add fields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "run_id", "started_at", "finished_at", "status", "host", "deploy", "suites", "failure_attribution", "cleanup", "artifacts"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "started_at": { "type": "string", "format": "date-time" },
+    "finished_at": { "type": "string", "format": "date-time" },
+    "status": {
+      "enum": ["passed", "failed", "deploy_failed", "aborted"],
+      "description": "passed: every suite passed; failed: tests failed; deploy_failed: cluster never became usable; aborted: cancelled before completion."
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "kernel", "arch", "user", "cvtest_version"],
+      "properties": {
+        "os": { "type": "string" },
+        "kernel": { "type": "string" },
+        "arch": { "type": "string" },
+        "user": { "type": "string" },
+        "cvtest_version": { "type": "string" },
+        "hostname": { "type": "string" }
+      }
+    },
+    "deploy": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "status", "duration_ms"],
+        "properties": {
+          "name": { "enum": ["preflight", "artifact", "deploy", "readiness", "teardown"] },
+          "status": { "enum": ["passed", "failed", "skipped"] },
+          "duration_ms": { "type": "integer", "minimum": 0 },
+          "reason": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "suites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tool", "suite", "status", "json_path", "log_path", "counts", "success_rate", "duration_ms"],
+        "properties": {
+          "tool": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "suite": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$" },
+          "status": { "enum": ["passed", "failed", "skipped"] },
+          "json_path": { "$ref": "#/$defs/relPath" },
+          "log_path": { "$ref": "#/$defs/relPath" },
+          "counts": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["total", "passed", "failed", "skipped"],
+            "properties": {
+              "total": { "type": "integer", "minimum": 0 },
+              "passed": { "type": "integer", "minimum": 0 },
+              "failed": { "type": "integer", "minimum": 0 },
+              "skipped": { "type": "integer", "minimum": 0 }
+            }
+          },
+          "success_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+          "duration_ms": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "failure_attribution": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["phase", "reason", "message"],
+          "properties": {
+            "phase": { "enum": ["preflight", "artifact", "deploy", "readiness", "suite", "teardown"] },
+            "reason": {
+              "enum": [
+                "host_unsupported",
+                "fuse_unavailable",
+                "permission_denied",
+                "port_conflict",
+                "mount_busy",
+                "state_conflict",
+                "artifact_download_failed",
+                "artifact_checksum_mismatch",
+                "artifact_arch_mismatch",
+                "artifact_extract_failed",
+                "artifact_version_mismatch",
+                "config_patch_failed",
+                "process_start_failed",
+                "startup_timeout",
+                "readiness_timeout",
+                "mount_not_ready",
+                "data_path_unavailable",
+                "suite_failed",
+                "suite_aborted",
+                "stop_timeout",
+                "umount_failed",
+                "cleanup_incomplete"
+              ]
+            },
+            "message": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "cleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["processes_left", "mounts_left", "state_removed", "verified_at"],
+      "properties": {
+        "processes_left": { "type": "integer", "minimum": 0 },
+        "mounts_left": { "type": "integer", "minimum": 0 },
+        "state_removed": { "type": "boolean" },
+        "verified_at": { "type": "string", "format": "date-time" }
+      },
+      "description": "P1 acceptance reads this block directly: processes_left and mounts_left must be 0 after down/clean."
+    },
+    "artifacts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/relPath" },
+      "description": "Evidence paths relative to the run directory so a run can be moved or archived."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "status": { "enum": ["failed", "deploy_failed", "aborted"] } },
+        "required": ["status"]
+      },
+      "then": { "properties": { "failure_attribution": { "type": "object" } } }
+    }
+  ],
+  "$defs": {
+    "relPath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)",
+      "not": { "pattern": "(^|/)\\.\\.(/|$)" }
+    }
+  }
+}

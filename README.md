@@ -14,6 +14,14 @@ xfstests and CVbench are planned (see "Roadmap").
 
 ```
 cvtest                     # CLI entrypoint (python3, stdlib only)
+cvdeploy/                  # P1 deploy lifecycle (schema v1, stdlib only)
+schemas/                   # frozen v1 contract schemas
+docs/                      # deploy contract (D1) and compatibility matrix (D2)
+manifests/                 # P1 lane manifest (D3) + example deploy manifest
+lanes/lane-b.sh            # deploy -> suite -> teardown wrapper
+systemd/                   # Lane B root oneshot unit and daily timer
+config/lane-b.env.example  # environment template for the root unit
+tests/                     # stdlib unittest suite (tests/run.sh)
 suites/<tool>/             # curated suite definitions, one directory per tool
   ltp/runtest/             #   LTP command files (installed into $LTP/runtest)
     posix-cv-smoke / fs-cv / syscalls-cv / ...
@@ -144,6 +152,34 @@ Curation policy (aligned with JuiceFS's published POSIX-compat approach):
 
 Exit code: 0 = all tests passed AND runltp rc 0; 1 = failures; 2 = usage/env error.
 
+## Deploy lane (cvdeploy, P1)
+
+`cvdeploy/` owns the lifecycle around a suite run: artifact verify, config
+patch, cluster start, four-layer readiness, teardown and `run.json`
+aggregation. The contract is frozen at `schema_version` 1: see
+[deploy-contract](docs/deploy-contract.md) (D1),
+[compatibility](docs/compatibility.md) (D2) and the schemas under `schemas/`.
+
+Requirements: root (FUSE mount and LTP permission cases), fuse3 with
+`/dev/fuse`, LTP installed via `tools/ltp/install-ltp.sh`, and a filled-in
+manifest (`manifests/deploy-local.example.json`). The P1 lane manifest
+`manifests/ci-nightly.txt` lists the suites (D3); the wrapper defaults
+`CVTEST_BIN` to `./cvtest`.
+
+```bash
+./tests/run.sh                                  # stdlib unit tests, no root
+cp manifests/deploy-local.example.json manifests/deploy-local.json
+sudo PYTHONPATH=$PWD python3 -m cvdeploy doctor --manifest manifests/deploy-local.json
+
+# deploy -> ltp:posix-cv-smoke -> teardown -> runs/<run_id>/run.json
+sudo ./lanes/lane-b.sh
+```
+
+Exit codes: `0` all passed, `1` deploy/suite operation failure, `2` usage or
+environment (invalid manifest, failed preflight). The scheduled path uses the
+root oneshot unit and daily timer in `systemd/curvine-lane-b.*` with
+`config/lane-b.env.example` as the environment template.
+
 ## JSON contract
 
 Each run emits one object as specified in [Multi-tool extension convention](#multi-tool-extension-convention).
@@ -181,3 +217,4 @@ runtime budget, and failure policy are explicit.
 3. xfstests: pick runnable groups from Curvine's POSIX support matrix, add per-group command files
 4. CVbench / fio performance lane on the same runner contract
 5. kirk migration for LTP >= 20260529 (runltp removed upstream)
+6. Deploy lane: `cvdeploy` lifecycle + `ltp:posix-cv-smoke` with `run.json` v1 (P1, accepted 2026-12-04)

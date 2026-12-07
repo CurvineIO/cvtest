@@ -1,0 +1,5 @@
+# cvtest nightly manifest — P1 lifecycle smoke only.
+# Format: one tool:suite per line; blank lines and lines starting with '#' are ignored.
+# Versions and paths are forbidden here; they belong to the deploy manifest.
+
+ltp:posix-cv-smoke
