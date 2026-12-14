@@ -1,4 +1,6 @@
 # cvtest
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FCurvineIO%2Fcvtest.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FCurvineIO%2Fcvtest?ref=badge_shield)
+
 
 Testing flow for Curvine, including CVbench, LTP, Xfstest and other customized cases.
 
@@ -181,3 +183,7 @@ runtime budget, and failure policy are explicit.
 3. xfstests: pick runnable groups from Curvine's POSIX support matrix, add per-group command files
 4. CVbench / fio performance lane on the same runner contract
 5. kirk migration for LTP >= 20260529 (runltp removed upstream)
+
+
+## License
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FCurvineIO%2Fcvtest.svg?type=large)](https://app.fossa.com/projects/git%2Bgithub.com%2FCurvineIO%2Fcvtest?ref=badge_large)
