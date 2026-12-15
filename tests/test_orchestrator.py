@@ -48,6 +48,7 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(by_id["curvine-ci"]["params"], {"jobs": "4"})
         self.assertEqual(by_id["perf"]["params"],
                          {"small_file_count": "5000", "threads": "40",
+                          "fio_threads": "16", "fio_file_size": "1G",
                           "fio_timeout": "0"})
         self.assertNotIn("params", by_id["build"])
         self.assertEqual(plan.validate(data, REGISTRY), [])

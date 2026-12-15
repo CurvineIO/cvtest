@@ -5,7 +5,8 @@
   "runner": "perf-profile",
   "deploy": true,
   "build": ["core", "fuse"],
-  "params": {"small_file_count": "5000", "threads": "40", "fio_timeout": "0"},
+  "params": {"small_file_count": "5000", "threads": "40", "fio_threads": "16",
+             "fio_file_size": "1G", "fio_timeout": "0"},
   "budget": 9000,
   "max_parallel": 1
 }
