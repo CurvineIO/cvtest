@@ -1,0 +1,5 @@
+#DESCRIPTION:fsx filesystem stress test
+# LTP removed runtest/fsx after 20230929 (its fsxtest02 wrapper no longer
+# ships). This keeps the one-case suite on the fsx-linux definition the
+# current image still carries in runtest/ltp-aiodio.part3.
+fsx01 fsx-linux -l 500000 -r 4096 -t 4096 -w 4096 -N 10000

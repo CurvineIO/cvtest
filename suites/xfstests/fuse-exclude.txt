@@ -1,0 +1,218 @@
+# xfstests curation rules for a Curvine FUSE target.
+#
+# Pinned upstream: v2026.12.07 (commit 51346b3cce8c5a8b60b1ad890fa8773b558d0369)
+# Rules written 2026-12-09 for the first xfstests increment.
+#
+# Format (one rule per line, '#' starts a comment):
+#     <kind> <value>          # optional reason
+#
+# kinds:
+#   group    xfstests group tag from _begin_fstest; drop every test carrying it
+#   require  _require_* helper; drop a test whose body calls it
+#   command  first argument of _require_xfs_io_command; drop tests asking for it
+#   test     explicit generic/NNN id whose tags do not reveal the dependency
+#
+# Rationale: the target is a FUSE mount inside a container. There is no loop
+# device, block device, device-mapper target or extra kernel module, and the
+# filesystem implements a POSIX surface rather than the XFS/EXT4/BTRFS ioctl
+# families. Tests that only need a POSIX mount plus generic syscalls stay in
+# suites/xfstests/generic-fuse.txt.
+
+# --- loop devices, block devices, device mapper, kernel modules -------------
+group blockdev          # block device ioctls
+group thin              # dm-thin provisioning
+group log               # XFS log exercisers
+group replay            # dm-log-writes replay
+group recoveryloop      # crash recovery with loop devices
+group eio               # dm-error injection
+group dangerous         # can crash or hang the host
+group dangerous_fuzzers
+group dangerous_selftest
+group fuzzers
+group fuzzers_bothrepair
+group fuzzers_norepair
+group fuzzers_online_repair
+group fuzzers_repair
+group broken
+group deprecated
+require _require_dm_target
+require _require_loop
+require _require_block_device
+require _require_local_device
+require _require_scsi_debug
+require _require_extra_fs
+require _require_scratch_nolvm
+require _require_log_writes
+require _require_scratch_dev_pool
+
+# --- reflink/clone, dedupe, exchange and XFS-only ioctls --------------------
+group clone             # FICLONE/FICLONERANGE
+group clone_stress
+group dedupe            # FIEDEDUPERANGE
+group fiexchange        # XFS_IOC_EXCHANGE_RANGE
+group swapext           # XFS_IOC_SWAPEXT
+group fsmap             # FS_IOC_GETFSMAP
+group rmap
+group scrub
+group repair
+group online_repair
+group fsr
+group defrag
+group admin
+group metadump
+group logprint
+group spaceman
+group copy
+group growfs
+group shrinkfs
+group mkfs
+group fsck
+group label
+group parent
+group realtime
+require _require_scratch_reflink
+require _require_test_reflink
+require _require_cp_reflink
+require _require_reflink
+require _require_xfs_quota
+require _require_xfs_quota_foreign
+require _require_xfs_scratch_rmapbt
+require _require_xfs_has_feature
+require _require_xfs_spaceman_command
+require _require_xfs_db_command
+require _require_xfs_admin
+require _require_xfs_repair
+require _require_xfs_copy
+require _require_xfs_mkfs
+require _require_metadata_journaling
+command bmap
+command bulkstat
+command bulkstatw
+command fsmap
+command scrub
+command repair
+command rmap
+command extsize
+command parent
+command health
+command label
+command metadump
+command log
+command swapext
+command fiexchange
+command exchrange
+command rtinherit
+command realtime
+command chproj
+command projid
+command flink
+command chattr
+
+# --- quotas, freeze, shutdown, swap, zones, DAX ----------------------------
+group quota
+group qgroup
+group freeze
+group shutdown
+group swap
+group dax
+group zone
+group pi
+require _require_quota
+require _require_prjquota
+require _require_freeze
+require _require_scratch_shutdown
+require _require_shutdown
+require _require_scratch_swapfile
+require _require_swap
+require _require_scratch_dax_mountopt
+require _require_dax_iflag
+require _require_dax_device
+require _require_scratch_dax
+require _require_scratch_zone
+require _require_non_zoned_device
+require _require_zoned_device
+
+# --- mount options, remount and mount namespaces ---------------------------
+group mount
+group remount
+group unshare
+group idmapped
+require _require_unshare
+require _require_idmapped_mounts
+# 294 and 306 remount TEST read-only and then assert EROFS. The FUSE mount
+# helper cannot apply remount options, so the mount silently stays rw and
+# both fail on the assertion rather than on the product.
+test generic/294
+test generic/306
+# 732 mounts the same export at two points and assumes both share one
+# superblock (upstream excludes nfs/overlay/tmpfs for the same reason). Each
+# helper mount here is its own daemon session, so the premise does not hold;
+# mv then reports "are the same file" for distinct paths.
+test generic/732
+# 346 runs holetest with 1, 16 and 256 concurrent mmap writers. On the FUSE
+# mount its runtime is not bounded: 29 min in one full run (killed, exit 137)
+# and >147 min in the next, which consumed the whole SUITE_BUDGET before the
+# remaining tests could start. The bottleneck is the product's write path
+# (no writeback batching, serialized single writer), not a hang, so the case
+# is tracked separately instead of inside the nightly full list.
+test generic/346
+
+# --- encryption, verity, casefold, capabilities, atomic writes -------------
+group verity
+group encrypt
+group casefold
+group atomicwrites
+group cap
+require _require_scratch_verity
+require _require_scratch_encryption
+require _require_scratch_casefold
+
+# --- allocation/ENOSPC/trim paths that assume block-level control ----------
+group prealloc
+group preallocrw
+group punch
+group collapse
+group insert
+group zero
+group enospc
+group trim
+group ioctl
+require _require_fstrim
+require _require_batched_discard
+require _require_scratch_delalloc
+require _require_delalloc
+
+# --- features FUSE does not expose -----------------------------------------
+group exportfs          # open_by_handle_at
+group fiemap            # FS_IOC_FIEMAP
+group bigtime           # timestamps beyond 2038
+group atime             # strict atime updates
+group whiteout          # overlayfs
+group io_uring
+group unlink            # O_TMPFILE
+group copy_range        # copy_file_range syscall
+group soak              # unbounded runtime (SOAK_DURATION)
+group long_rw           # unbounded runtime
+require _require_odirect
+
+# --- overlay/btrfs-only groups (future-proofing, absent from generic) ------
+group nested
+group samefs
+group nonsamefs
+group copyup
+group metacopy
+group redirect
+group xino
+group rotate
+group union
+group send
+group subvol
+group snapshot
+group seed
+group balance
+group raid
+group raid-stripe-tree
+group replace
+group volume
+group convert
+group logical_resolve

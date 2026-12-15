@@ -1,0 +1,87 @@
+# CV test checks. The former single-container nightly lane has been retired:
+# every test module now runs through the split-host orchestrator with the
+# baseline server/client roles. The cloud nightly timer drives that path.
+name: CV test checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      withdraw:
+        description: 'ask the test-reports repository to delete a published report'
+        required: false
+        default: false
+        type: boolean
+      withdraw_date:
+        description: 'report date to withdraw (YYYY-MM-DD, required)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout cvtest
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install jsonschema for fixture validation
+        run: python3 -m pip install --user jsonschema
+      - name: Run unit tests
+        run: bash tests/run.sh
+
+  # Report maintenance runs on its own so withdrawing a published report does
+  # not require a fresh multi-hour lane.
+  report-ops:
+    if: inputs.withdraw == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TEST_REPORTS_REPO: ${{ vars.TEST_REPORTS_REPO || 'szbr00/test-reports' }}
+      TEST_REPORTS_CHANNEL: ${{ vars.TEST_REPORTS_CHANNEL || 'probe' }}
+      GH_TOKEN: ${{ secrets.TEST_REPORTS_DISPATCH_TOKEN }}
+      WITHDRAW_DATE: ${{ inputs.withdraw_date }}
+    steps:
+      - name: Checkout cvtest
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Dispatch report withdrawal
+        run: |
+          set -euo pipefail
+          if [ -z "${WITHDRAW_DATE:-}" ]; then
+            echo "::error::withdraw_date (YYYY-MM-DD) is required for a withdrawal"
+            exit 1
+          fi
+          mkdir -p runs
+          python3 - runs/withdraw-meta.json <<'PY'
+          import json
+          import os
+          import sys
+
+          sys.path.insert(0, "tools")
+          import render_public_report as report
+
+          date = os.environ["WITHDRAW_DATE"]
+          meta = {
+              "date": date,
+              "slug": report.SLUG,
+              "filename": "%s-%s.md" % (date, report.SLUG),
+          }
+          with open(sys.argv[1], "w", encoding="utf-8") as handle:
+              json.dump(meta, handle)
+              handle.write("\n")
+          PY
+          python3 tools/publish_public_report.py \
+            --meta runs/withdraw-meta.json --withdraw

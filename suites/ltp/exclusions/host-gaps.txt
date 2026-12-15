@@ -1,0 +1,15 @@
+# LTP cases the lane host cannot satisfy, not results about curvine.
+# Each non-comment line is an LTP runtest entry; the first field is the tag
+# removed by the suite derivation.
+#
+# The container disables IPv6 on purpose (net.ipv6.conf.*.disable_ipv6=1) so
+# localhost resolves to 127.0.0.1; these cases bind/connect ::1 and fail with
+# EADDRNOTAVAIL.
+landlock08 landlock08
+recvmsg02 recvmsg02
+#
+# The runner kernel (7.0.0-1018-aws) rejects the LTP 20250930 PIDFD_GET_INFO
+# short structure with ENOTTY and answers a reaped pidfd with EREMOTE where
+# the test expects ESRCH.
+ioctl_pidfd05 ioctl_pidfd05
+ioctl_pidfd06 ioctl_pidfd06

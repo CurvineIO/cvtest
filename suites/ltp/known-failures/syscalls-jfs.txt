@@ -1,0 +1,7 @@
+# Accepted environment gaps for ltp:syscalls-jfs.
+#
+# sendmsg01: the lane image ships no ip/ifconfig and cannot install iproute2
+# (its repos are unreachable from the container), so the test TBROKs while
+# bringing up the loopback device. This is an image gap, not a product
+# failure; remove the entry once the image carries iproute2.
+sendmsg01

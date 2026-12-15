@@ -1,0 +1,15 @@
+{
+  "status": "passed",
+  "counts": {
+    "total": 4020,
+    "passed": 4009,
+    "failed": 11,
+    "skipped": 0
+  },
+  "success_rate": 0.997,
+  "duration_ms": 371182,
+  "exit_code": 100,
+  "known_failures": 11,
+  "new_failures": 0,
+  "stale_failures": 0
+}

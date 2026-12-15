@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "source": "Baseline tables copied from the Curvine reference performance baseline: metadata performance test and fio read/write performance test. FIO speed_gib_s is converted from the baseline IOPS using the matching block size.",
+  "collected_at": "2026-10-05",
+  "metadata": [
+    {"item": "Create file", "value": 21668.74, "value_unit": "ops/s", "p99_ms": 4.09},
+    {"item": "Stat file", "value": 63487.48, "value_unit": "ops/s", "p99_ms": 2.05},
+    {"item": "Open file", "value": 63113.2, "value_unit": "ops/s", "p99_ms": 2.05},
+    {"item": "Rename file", "value": 30314.48, "value_unit": "ops/s", "p99_ms": 4.09},
+    {"item": "Delete file", "value": 31231.33, "value_unit": "ops/s", "p99_ms": 4.09}
+  ],
+  "fio": [
+    {"item": "Sequential write 64KB", "speed_gib_s": 1.71, "p99_ms": 10.94},
+    {"item": "Sequential read 64KB", "speed_gib_s": 2.28, "p99_ms": 12.78},
+    {"item": "Random write 64KB", "speed_gib_s": 1.77, "p99_ms": 10.29},
+    {"item": "Random read 64KB", "speed_gib_s": 1.12, "p99_ms": 19.53},
+    {"item": "Sequential write 256KB", "speed_gib_s": 2.73, "p99_ms": 36.44},
+    {"item": "Sequential read 256KB", "speed_gib_s": 3.11, "p99_ms": 26.08},
+    {"item": "Random write 256KB", "speed_gib_s": 2.51, "p99_ms": 30.28},
+    {"item": "Random read 256KB", "speed_gib_s": 2.37, "p99_ms": 34.34},
+    {"item": "Sequential write 1MB", "speed_gib_s": 3.45, "p99_ms": 191.89},
+    {"item": "Sequential read 1MB", "speed_gib_s": 2.72, "p99_ms": 108.53},
+    {"item": "Random write 1MB", "speed_gib_s": 3.09, "p99_ms": 229.64},
+    {"item": "Random read 1MB", "speed_gib_s": 2.15, "p99_ms": 135.27}
+  ]
+}

@@ -1,0 +1,188 @@
+# xfstests generic-group curation for a Curvine FUSE target - first increment.
+#
+# Pinned upstream: v2026.12.07 (commit 51346b3cce8c5a8b60b1ad890fa8773b558d0369)
+# Curated: 2026-12-09. Frozen list; regenerate only for a new pin (see rule).
+#
+# Selection rule (implemented by modules/xfstests/runner.py --list --filter,
+# rules in suites/xfstests/fuse-exclude.txt):
+#   candidate = every NNN under tests/generic whose _begin_fstest tags exist
+#   drop if any group tag is excluded (loop/block/dm/kernel-module tests,
+#        reflink/clone/dedupe/swap-extent/xfs ioctls, quotas, freeze/shutdown,
+#        mount options/remount/namespaces, dax/zone/verity/encrypt/casefold,
+#        exportfs file handles, atime/bigtime, O_DIRECT, O_TMPFILE,
+#        copy_file_range, io_uring, allocation/ENOSPC/trim paths, soak runs)
+#   drop if the body calls an excluded _require_* helper
+#   drop if it asks xfs_io for an XFS-only command (bmap, bulkstat, scrub, ...)
+#   drop if listed explicitly under the "test" kind
+# What remains needs only a POSIX mount, generic syscalls, xfs_io generic
+# commands and xfstests' own build. Filesystem features that FUSE may not
+# implement (xattrs, ACLs, locks, SEEK_HOLE, renameat2 flags) are kept: those
+# tests self-skip through _require_* probes and are recorded as SKIPPED.
+#
+# Format: one "generic/NNN" per line. '#' comments and blank lines ignored.
+# The runner passes these ids to ./check and maps the summary into the cvtest
+# JSON payload (test_cases PASSED/FAILED/SKIPPED).
+#
+# 163 tests.
+generic/001
+generic/002
+generic/005
+generic/006
+generic/007
+generic/010
+generic/011
+generic/014
+generic/020
+generic/023
+generic/024
+generic/025
+generic/026
+generic/028
+generic/029
+generic/030
+generic/035
+generic/036
+generic/037
+generic/062
+generic/069
+generic/070
+generic/074
+generic/075
+generic/078
+generic/080
+generic/084
+generic/087
+generic/088
+generic/089
+generic/097
+generic/098
+generic/099
+generic/100
+generic/102
+generic/105
+generic/109
+generic/112
+generic/114
+generic/117
+generic/123
+generic/124
+generic/126
+generic/127
+generic/128
+generic/129
+generic/131
+generic/132
+generic/141
+generic/169
+generic/184
+generic/193
+generic/198
+generic/204
+generic/207
+generic/208
+generic/209
+generic/210
+generic/211
+generic/212
+generic/215
+generic/221
+generic/224
+generic/236
+generic/237
+generic/239
+generic/240
+generic/241
+generic/245
+generic/246
+generic/247
+generic/248
+generic/249
+generic/257
+generic/273
+generic/285
+generic/307
+generic/308
+generic/309
+generic/310
+generic/313
+generic/314
+generic/317
+generic/318
+generic/319
+generic/320
+generic/323
+generic/337
+generic/339
+generic/340
+generic/344
+generic/345
+generic/354
+generic/360
+generic/363
+generic/375
+generic/377
+generic/378
+generic/393
+generic/394
+generic/401
+generic/403
+generic/423
+generic/424
+generic/427
+generic/438
+generic/443
+generic/444
+generic/448
+generic/451
+generic/453
+generic/454
+generic/460
+generic/464
+generic/465
+generic/471
+generic/478
+generic/486
+generic/488
+generic/490
+generic/504
+generic/523
+generic/524
+generic/525
+generic/528
+generic/529
+generic/532
+generic/533
+generic/538
+generic/551
+generic/571
+generic/585
+generic/596
+generic/597
+generic/598
+generic/611
+generic/618
+generic/637
+generic/638
+generic/639
+generic/676
+generic/680
+generic/694
+generic/701
+generic/706
+generic/707
+generic/728
+generic/736
+generic/747
+generic/754
+generic/755
+generic/759
+generic/763
+generic/772
+generic/780
+generic/786
+generic/787
+generic/795
+generic/798
+generic/799
+generic/806
+generic/811

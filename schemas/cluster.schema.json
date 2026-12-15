@@ -1,0 +1,245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cvtest cluster state (schema_version 1)",
+  "description": "Written by cvtest deploy on every state transition. Records what cvtest did; `deploy status` adds a separate observed block instead of rewriting history.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "instance_id", "state", "artifact", "config", "processes", "readiness", "logs", "transitions", "timestamps"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "instance_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,32}$"
+    },
+    "state": {
+      "enum": ["starting", "ready", "stopping", "stopped", "failed"],
+      "description": "P1 has no degraded state; degraded is introduced in P3."
+    },
+    "phase": {
+      "enum": ["preflight", "artifact", "deploy", "readiness", "suite", "teardown"],
+      "description": "Phase in which the cluster stopped progressing. Required when state=failed."
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "build_version"],
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "Artifact version taken from the manifest. Must equal package_version in the build-version file (release/file: semver; build_dir may be <branch>-<commit>)."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Present for release_url/file. Absent for build_dir, which has no stable single digest."
+        },
+        "build_version": {
+          "type": "string",
+          "description": "The version= value in the build-version file (the release version binaries report)."
+        },
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["commit", "image", "toolchain", "dirty"],
+          "description": "Build provenance for build_dir; absent for release_url/file.",
+          "properties": {
+            "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+            "image": { "type": "string", "pattern": "^[^@\\s]+@sha256:[0-9a-f]{64}$" },
+            "toolchain": { "type": "string", "minLength": 1 },
+            "dirty": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "patched_keys"],
+      "properties": {
+        "path": { "$ref": "#/$defs/absPath" },
+        "patched_keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "master.meta_dir",
+              "master.rpc_port",
+              "master.web_port",
+              "master.log.log_dir",
+              "journal.journal_dir",
+              "journal.rpc_port",
+              "journal.journal_addrs",
+              "worker.rpc_port",
+              "worker.web_port",
+              "worker.data_dir",
+              "worker.log.log_dir",
+              "fuse.log.log_dir",
+              "log.log_dir",
+              "client.master_addrs"
+            ]
+          },
+          "description": "Audit trail for the config patch step. No key outside this whitelist may be written."
+        }
+      }
+    },
+    "endpoints": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["master_rpc", "worker_rpc", "web", "mount_path"],
+      "properties": {
+        "master_rpc": { "$ref": "#/$defs/endpoint" },
+        "worker_rpc": { "$ref": "#/$defs/endpoint" },
+        "web": { "$ref": "#/$defs/endpoint" },
+        "mount_path": { "$ref": "#/$defs/absPath" }
+      }
+    },
+    "processes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "pid", "pgid", "started_at"],
+        "properties": {
+          "name": { "enum": ["master", "worker", "fuse"] },
+          "pid": { "type": "integer", "minimum": 1 },
+          "pgid": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Teardown signals this process group; global pkill by name is forbidden."
+          },
+          "started_at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "readiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["process", "endpoint", "mount", "data_path"],
+      "properties": {
+        "process": { "$ref": "#/$defs/check" },
+        "endpoint": { "$ref": "#/$defs/check" },
+        "mount": { "$ref": "#/$defs/check" },
+        "data_path": { "$ref": "#/$defs/check" }
+      },
+      "description": "Four independent layers: process alive, RPC port accepting, mount present, 64 KiB write/fsync/read/unlink probe."
+    },
+    "logs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["out_dir", "service_log_dir"],
+      "properties": {
+        "out_dir": { "$ref": "#/$defs/absPath" },
+        "service_log_dir": { "$ref": "#/$defs/absPath" },
+        "files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/absPath" }
+        }
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "from", "to"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time" },
+          "from": {
+            "type": ["string", "null"],
+            "enum": ["starting", "ready", "stopping", "stopped", "failed", null]
+          },
+          "to": { "enum": ["starting", "ready", "stopping", "stopped", "failed"] },
+          "reason": { "type": "string", "maxLength": 200 }
+        }
+      },
+      "description": "Ring buffer capped at 200 entries; the oldest entries are dropped first."
+    },
+    "failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phase", "reason", "message"],
+      "properties": {
+        "phase": { "enum": ["preflight", "artifact", "deploy", "readiness", "suite", "teardown"] },
+        "reason": {
+          "enum": [
+            "host_unsupported",
+            "fuse_unavailable",
+            "permission_denied",
+            "port_conflict",
+            "mount_busy",
+            "state_conflict",
+            "artifact_download_failed",
+            "artifact_checksum_mismatch",
+            "artifact_arch_mismatch",
+            "artifact_extract_failed",
+            "artifact_version_mismatch",
+            "config_patch_failed",
+            "process_start_failed",
+            "startup_timeout",
+            "readiness_timeout",
+            "mount_not_ready",
+            "data_path_unavailable",
+            "suite_failed",
+            "suite_aborted",
+            "stop_timeout",
+            "umount_failed",
+            "cleanup_incomplete"
+          ]
+        },
+        "message": { "type": "string", "minLength": 1 }
+      }
+    },
+    "timestamps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["created_at", "updated_at"],
+      "properties": {
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "ready_at": { "type": ["string", "null"], "format": "date-time" },
+        "stopped_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "state": { "const": "failed" } }, "required": ["state"] },
+      "then": { "required": ["failure", "phase"] }
+    },
+    {
+      "if": {
+        "properties": { "state": { "enum": ["ready", "stopping", "stopped"] } },
+        "required": ["state"]
+      },
+      "then": { "required": ["endpoints"] }
+    }
+  ],
+  "$defs": {
+    "absPath": {
+      "type": "string",
+      "pattern": "^/",
+      "minLength": 2,
+      "not": { "pattern": "(^|/)\\.\\.(/|$)" }
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "port"],
+      "properties": {
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "last_error", "checked_at"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "last_error": { "type": ["string", "null"] },
+        "checked_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily Curvine Lane B run
+
+[Timer]
+# 06:00 leaves room for the M1 lane, which starts at 02:30 and may run up to
+# three hours; both lanes compete for CPU and disk if scheduled together.
+OnCalendar=*-*-* 06:00:00 Asia/Shanghai
+RandomizedDelaySec=10m
+AccuracySec=1m
+Persistent=true
+Unit=curvine-lane-b.service
+
+[Install]
+WantedBy=timers.target
