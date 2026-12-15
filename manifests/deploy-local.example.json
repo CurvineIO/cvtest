@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "instance": {
+    "id": "p1-local",
+    "work_dir": "/var/lib/curvine-cvtest/p1-local",
+    "mount_path": "/mnt/curvine-p1",
+    "worker_count": 1,
+    "reset_policy": "restart"
+  },
+  "artifact": {
+    "source": "release_url",
+    "version": "0.6.1-alpha",
+    "url": "https://github.com/CurvineIO/curvine/releases/download/v0.6.1-alpha/curvine-0.6.1-alpha-linux-x86_64.tar.gz",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "arch": "x86_64"
+  },
+  "ports": {
+    "master_rpc": 18995,
+    "worker_rpc": 18997,
+    "web": 19001
+  },
+  "dirs": {
+    "meta": "/var/lib/curvine-cvtest/p1-local/meta",
+    "journal": "/var/lib/curvine-cvtest/p1-local/journal",
+    "worker_data": ["/var/lib/curvine-cvtest/p1-local/data"],
+    "logs": "/var/lib/curvine-cvtest/p1-local/logs"
+  },
+  "fuse": {
+    "enabled": true,
+    "mount_options": []
+  },
+  "timeouts": {
+    "startup": 180,
+    "readiness": 120,
+    "teardown": 60
+  },
+  "env": {
+    "RUST_LOG": "info"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "module": "ltp",
+  "kind": "suite",
+  "runner": "cvdeploy",
+  "deploy": true,
+  "build": ["core", "fuse"],
+  "suites": [
+    "ltp:posix-cv-smoke",
+    "ltp:fs_perms_simple",
+    "ltp:fsx",
+    "ltp:fs_bind",
+    "ltp:smoketest",
+    "ltp:io",
+    "ltp:fs-jfs",
+    "ltp:syscalls-jfs"
+  ],
+  "extra_suites": [
+    "ltp:env-probe"
+  ],
+  "suite_budgets": {
+    "ltp:env-probe": 600,
+    "ltp:posix-cv-smoke": 1800,
+    "ltp:fs_perms_simple": 600,
+    "ltp:fsx": 900,
+    "ltp:fs_bind": 600,
+    "ltp:smoketest": 600,
+    "ltp:io": 1500,
+    "ltp:fs-jfs": 1500,
+    "ltp:syscalls-jfs": 4200
+  },
+  "budget": 1800,
+  "max_parallel": 2
+}

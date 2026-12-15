@@ -1,0 +1,11 @@
+# Tests removed from the nextest set.
+#
+# One test name per line; blank lines and lines starting with `#` are ignored.
+# The lane excludes each entry with a nextest filterset, so a restored test runs
+# again automatically.
+#
+# Empty on gate/nightly-convergence. Every entry the nightly carried was a
+# stale test-side assertion: proto_pipeline and serving_gate_failover are fixed
+# upstream, the raft recovery cases were rewritten and renamed upstream, and
+# journal_test is fixed on szbr00/curvine fix/nightly-convergence. The gate runs
+# them all, so a failure here is a regression rather than a known skip.

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "module": "xfstests",
+  "kind": "suite",
+  "runner": "xfstests-check",
+  "deploy": true,
+  "build": ["core", "fuse"],
+  "suites": [
+    "xfstests:generic"
+  ],
+  "suite_budgets": {
+    "xfstests:generic": 5400
+  },
+  "budget": 5400,
+  "max_parallel": 1
+}

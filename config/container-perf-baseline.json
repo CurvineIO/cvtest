@@ -1,0 +1,129 @@
+{
+  "schema_version": 2,
+  "environment": "cloud-container",
+  "collected_at": "2026-10-05",
+  "source": "Baseline tables copied from the Curvine reference performance baseline (metadata performance test and fio read/write performance test), collected 2026-10-05.",
+  "method": "Metadata value and p99_ms are copied from the metadata baseline table. FIO speed_gib_s is the baseline IOPS converted with the matching block size (IOPS * block_size / 2^30) and p99_ms is copied from the fio baseline table. Direct baseline values, not a median or average of nightly runs.",
+  "gate_mode": "report_only",
+  "thresholds": {
+    "throughput_fail_pct": -20.0,
+    "throughput_degraded_pct": -10.0,
+    "p99_fail_pct": 50.0,
+    "p99_degraded_pct": 15.0
+  },
+  "reference_environment": {
+    "cloud": "Alibaba Cloud",
+    "cluster": "test",
+    "node_pool": "curvine-test",
+    "instance_type": "ecs.i5.4xlarge",
+    "cpus": 16,
+    "memory": "128G",
+    "disk": "3.5T SSD",
+    "bandwidth": "20G"
+  },
+  "workload": {
+    "metadata_command": "bin/cv bench --workload metadata -p 40 --small-file-count 5000",
+    "metadata_file_count": 200000,
+    "fio_concurrency": 16,
+    "fio_file_size": "1G",
+    "fio_block_sizes": [
+      "64KB",
+      "256KB",
+      "1MB"
+    ]
+  },
+  "metadata": [
+    {
+      "item": "Create file",
+      "value": 21668.74,
+      "value_unit": "ops/s",
+      "p99_ms": 4.09
+    },
+    {
+      "item": "Stat file",
+      "value": 63487.48,
+      "value_unit": "ops/s",
+      "p99_ms": 2.05
+    },
+    {
+      "item": "Open file",
+      "value": 63113.2,
+      "value_unit": "ops/s",
+      "p99_ms": 2.05
+    },
+    {
+      "item": "Rename file",
+      "value": 30314.48,
+      "value_unit": "ops/s",
+      "p99_ms": 4.09
+    },
+    {
+      "item": "Delete file",
+      "value": 31231.33,
+      "value_unit": "ops/s",
+      "p99_ms": 4.09
+    }
+  ],
+  "fio": [
+    {
+      "item": "Sequential write 64KB",
+      "speed_gib_s": 1.71,
+      "p99_ms": 10.94
+    },
+    {
+      "item": "Sequential read 64KB",
+      "speed_gib_s": 2.28,
+      "p99_ms": 12.78
+    },
+    {
+      "item": "Random write 64KB",
+      "speed_gib_s": 1.77,
+      "p99_ms": 10.29
+    },
+    {
+      "item": "Random read 64KB",
+      "speed_gib_s": 1.12,
+      "p99_ms": 19.53
+    },
+    {
+      "item": "Sequential write 256KB",
+      "speed_gib_s": 2.73,
+      "p99_ms": 36.44
+    },
+    {
+      "item": "Sequential read 256KB",
+      "speed_gib_s": 3.11,
+      "p99_ms": 26.08
+    },
+    {
+      "item": "Random write 256KB",
+      "speed_gib_s": 2.51,
+      "p99_ms": 30.28
+    },
+    {
+      "item": "Random read 256KB",
+      "speed_gib_s": 2.37,
+      "p99_ms": 34.34
+    },
+    {
+      "item": "Sequential write 1MB",
+      "speed_gib_s": 3.45,
+      "p99_ms": 191.89
+    },
+    {
+      "item": "Sequential read 1MB",
+      "speed_gib_s": 2.72,
+      "p99_ms": 108.53
+    },
+    {
+      "item": "Random write 1MB",
+      "speed_gib_s": 3.09,
+      "p99_ms": 229.64
+    },
+    {
+      "item": "Random read 1MB",
+      "speed_gib_s": 2.15,
+      "p99_ms": 135.27
+    }
+  ]
+}

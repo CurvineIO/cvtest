@@ -1,0 +1,11 @@
+# Curvine LTP environment probe.
+#
+# Iteration scope for the lane's environment fixes (loop device nodes, cgroup
+# root evacuation, iproute availability): a few minutes instead of a full
+# syscalls-jfs rerun. Not part of the nightly gate; the tags below are the
+# environment-sensitive cases observed in the syscalls-jfs rehearsal.
+ioctl_loop01 ioctl_loop01
+ioctl_loop02 ioctl_loop02
+madvise06 madvise06
+mmap22 mmap22
+sendmsg01 sendmsg01

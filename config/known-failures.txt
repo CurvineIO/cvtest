@@ -1,0 +1,20 @@
+# Known-failure baseline for the container lane.
+#
+# One `package::test_file::test_case` per line, copied from
+# nextest's test_summary.json (test_case keeps its `::` module path). Blank
+# lines and lines starting with `#` are ignored.
+#
+# A run whose failures are all listed here still passes; any failure not
+# listed is a new regression and keeps the lane red. Remove an entry once its
+# fix lands upstream.
+#
+# gate/nightly-convergence retires the stale-suite entries: the raft recovery
+# tests were rewritten and renamed upstream, and journal_test is fixed on
+# szbr00/curvine fix/nightly-convergence. The single remaining entry is the
+# pre-existing product durability gap, not a test-side mismatch: the master
+# acknowledges a journaled mutation at enqueue, so a SIGKILL between the ack
+# and the 10 ms flush drops a write the client saw acknowledged (#2953). The
+# upstream test asserts the required property and stays red until the product
+# fix (open upstream PR #2741) lands, so a gate verdict is NO-GO on this
+# pre-existing case while every other case must pass.
+curvine-server::serving_gate_failover_test::abrupt_failover_during_writes_keeps_inode_ids_unique

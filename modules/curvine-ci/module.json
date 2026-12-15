@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "module": "curvine-ci",
+  "kind": "test",
+  "runner": "cargo-fmt-clippy",
+  "deploy": false,
+  "build": [
+    "core"
+  ],
+  "params": {
+    "jobs": "4"
+  },
+  "budget": 3600,
+  "max_parallel": 1
+}

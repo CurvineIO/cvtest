@@ -1,0 +1,64 @@
+--- a/common/rc
++++ b/common/rc
+@@ -543,6 +543,9 @@
+ 	tmpfs)
+ 		_unmount $SCRATCH_MNT
+ 		;;
++	fuse)
++		_unmount $SCRATCH_MNT
++		;;
+ 	*)
+ 		_unmount $SCRATCH_DEV
+ 		;;
+@@ -734,6 +737,8 @@
+ {
+ 	if [ "$FSTYP" == "overlay" ]; then
+ 		_overlay_test_unmount
++	elif [ "$FSTYP" == "fuse" ]; then
++		_unmount $TEST_DIR
+ 	else
+ 		_unmount $TEST_DEV
+ 	fi
+@@ -1964,6 +1969,13 @@
+ 	local dev=$1
+ 	local mnt=$2
+ 
++	# A FUSE daemon reports its own source name, so *_DEV is only a
++	# placeholder. Match the mount point instead of the device.
++	if [ "$FSTYP" == "fuse" ]; then
++		findmnt -rncv -M "$mnt" -o FSTYPE | grep -q "^fuse" || return 1
++		return 0
++	fi
++
+ 	# find $dev as the source, and print result in "$dev $mnt" format
+ 	local mount_rec=`findmnt -rncv -S $dev -o SOURCE,TARGET`
+ 	[ -n "$mount_rec" ] || return 1 # 1 = not mounted
+@@ -2000,6 +2012,10 @@
+ 		fi
+ 	fi
+ 
++	# The kernel reports fuse.<subtype> and the daemon's source, neither of
++	# which is the configured dummy device; the mount point match is enough.
++	[ "$FSTYP" == "fuse" ] && return 0
++
+ 	if [ -n "$type" -a "`_fs_type $dev`" != "$type" ]; then
+ 		echo "$devname=$dev is mounted but not a type $type filesystem"
+ 		# raw $DF_PROG cannot handle NFS/AFS/CIFS/overlay correctly
+@@ -5195,7 +5211,16 @@
+ 	fi
+ 
+ 	# if $TEST_DEV is not mounted, mount it now as XFS
+-	if [ -z "`_fs_type $TEST_DEV`" ]
++	# FUSE mounts report the daemon's fsname, not the dummy device, so
++	# _fs_type never resolves; check the mount point instead.
++	if [ "$FSTYP" == "fuse" ]; then
++		if ! findmnt -rncv -M "$TEST_DIR" -o FSTYPE | grep -q "^fuse"; then
++			_test_mount || {
++				echo "common/rc: could not mount $TEST_DEV on $TEST_DIR"
++				_exit 1
++			}
++		fi
++	elif [ -z "`_fs_type $TEST_DEV`" ]
+ 	then
+ 		# $TEST_DEV is not mounted
+ 		if ! _test_mount

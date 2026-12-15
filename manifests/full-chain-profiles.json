@@ -1,0 +1,272 @@
+{
+  "schema_version": 1,
+  "baseline": {
+    "name": "curvine-full-chain",
+    "source": "Published Curvine full-chain daily reports from 2026-09-06 through 2026-10-05",
+    "required_profiles": [
+      "fast",
+      "integration",
+      "daily",
+      "fuse",
+      "ltp",
+      "csi",
+      "perf-benchmark"
+    ]
+  },
+  "profiles": [
+    {
+      "id": "fast",
+      "required": true,
+      "purpose": "Retired single-container fast profile; source-level nextest and the POSIX smoke gate now run through the split-host orchestrator.",
+      "runner": "ubuntu-24.04",
+      "runner_kind": "hosted",
+      "timeout_minutes": 60,
+      "report_only": false,
+      "executor": {
+        "kind": "lane",
+        "command": "python3 lanes/main_lane.py",
+        "entrypoint": "lanes/main_lane.py",
+        "status": "retired"
+      },
+      "content": [
+        "cargo nextest with the ci-no-ufs profile and curvine-server fault injection",
+        "ltp:posix-cv-smoke on a deployed FUSE mount"
+      ],
+      "sources": [
+        "lanes/main_lane.py",
+        "lanes/main_lane_container.sh",
+        "suites/ci-fast.txt",
+        "suites/ltp/runtest/posix-cv-smoke",
+        "curvine-tests/regression/nextest.toml",
+        "curvine-tests/tests/*.rs",
+        "curvine-server/tests/*.rs"
+      ]
+    },
+    {
+      "id": "integration",
+      "required": true,
+      "purpose": "Multi-process server integration paths that a source-only suite cannot cover.",
+      "runner": "ubuntu-24.04",
+      "runner_kind": "hosted",
+      "timeout_minutes": 60,
+      "report_only": false,
+      "executor": {
+        "kind": "container",
+        "command": "bash lanes/profiles/integration.sh",
+        "entrypoint": "lanes/profiles/integration.sh",
+        "status": "ready"
+      },
+      "content": [
+        "Follower reads with static master addresses",
+        "Journal rebuild consistency across restart",
+        "Replication lifecycle with fault injection"
+      ],
+      "sources": [
+        "curvine-server/tests/follower_runtime_test.rs",
+        "curvine-server/tests/journal_consistency_test.rs",
+        "curvine-tests/tests/replication_test.rs",
+        "curvine-tests/regression/nextest.toml",
+        ".github/workflows/build.yml"
+      ]
+    },
+    {
+      "id": "daily",
+      "required": true,
+      "purpose": "Daily regression portal path: unit tests, coverage, FIO and FUSE.",
+      "runner": "self-hosted",
+      "runner_kind": "self-hosted",
+      "runner_label_var": "FULL_CHAIN_SELF_HOSTED_RUNNER",
+      "timeout_minutes": 90,
+      "report_only": false,
+      "executor": {
+        "kind": "container",
+        "command": "bash lanes/profiles/daily.sh",
+        "entrypoint": "lanes/profiles/daily.sh",
+        "status": "ready"
+      },
+      "content": [
+        "Unit tests through daily_regression_test.sh",
+        "Coverage through cargo llvm-cov",
+        "FIO through build/dist/tests/fio-test.sh",
+        "FUSE functional suite through build/dist/tests/fuse-test.sh"
+      ],
+      "sources": [
+        "curvine-tests/regression/build-server.py",
+        "curvine-tests/regression/daily_regression_test.sh",
+        "curvine-tests/regression/tests/unittest_test.py",
+        "curvine-tests/regression/tests/coverage_test.py",
+        "curvine-tests/regression/tests/fio_test.py",
+        "curvine-tests/regression/tests/fuse_test.py",
+        "curvine-tests/regression/tests/ltp_test.py"
+      ]
+    },
+    {
+      "id": "fuse",
+      "required": true,
+      "purpose": "FUSE behavior beyond the focused POSIX smoke gate.",
+      "runner": "self-hosted",
+      "runner_kind": "self-hosted",
+      "runner_label_var": "FULL_CHAIN_SELF_HOSTED_RUNNER",
+      "timeout_minutes": 45,
+      "report_only": false,
+      "executor": {
+        "kind": "container",
+        "command": "bash lanes/profiles/fuse.sh",
+        "entrypoint": "lanes/profiles/fuse.sh",
+        "status": "ready"
+      },
+      "content": [
+        "build/dist/tests/fuse-test.sh functional suite",
+        "FUSE mount, file I/O and git clone style workloads",
+        "Concurrent mixed I/O regression scenarios on the FUSE mount"
+      ],
+      "sources": [
+        "build/tests/fuse-test.sh",
+        "curvine-tests/regression/tests/fuse_test.py",
+        "curvine-tests/regression/tests/test_concurrent_io.py"
+      ]
+    },
+    {
+      "id": "ltp",
+      "required": true,
+      "purpose": "Seven-suite LTP campaign used by the historical full-chain reports.",
+      "runner": "self-hosted",
+      "runner_kind": "self-hosted",
+      "runner_label_var": "FULL_CHAIN_SELF_HOSTED_RUNNER",
+      "timeout_minutes": 120,
+      "report_only": false,
+      "executor": {
+        "kind": "container",
+        "command": "bash lanes/profiles/ltp.sh",
+        "entrypoint": "lanes/profiles/ltp.sh",
+        "status": "ready"
+      },
+      "content": [
+        "ltp:fs_perms_simple",
+        "ltp:fsx",
+        "ltp:fs_bind",
+        "ltp:smoketest",
+        "ltp:io",
+        "ltp:fs-jfs",
+        "ltp:syscalls-jfs"
+      ],
+      "suites": [
+        "ltp:fs_perms_simple",
+        "ltp:fsx",
+        "ltp:fs_bind",
+        "ltp:smoketest",
+        "ltp:io",
+        "ltp:fs-jfs",
+        "ltp:syscalls-jfs"
+      ],
+      "sources": [
+        "suites/ltp/runtest/*",
+        "suites/ltp/exclusions/*",
+        "cvtest"
+      ],
+      "builtin_suites": [
+        "fs_perms_simple",
+        "fsx",
+        "io"
+      ],
+      "external_suites": []
+    },
+    {
+      "id": "csi",
+      "required": true,
+      "purpose": "CSI driver unit tests; no Kubernetes e2e was present in the historical profile.",
+      "runner": "ubuntu-24.04",
+      "runner_kind": "hosted",
+      "timeout_minutes": 30,
+      "report_only": false,
+      "executor": {
+        "kind": "container",
+        "command": "bash lanes/profiles/csi.sh",
+        "entrypoint": "lanes/profiles/csi.sh",
+        "status": "ready"
+      },
+      "content": [
+        "gofmt check",
+        "go test ./pkg/csi/..."
+      ],
+      "sources": [
+        "curvine-csi/go.mod",
+        "curvine-csi/go.sum",
+        "curvine-csi/pkg/**/*_test.go",
+        ".github/workflows/csi-unit-test.yml"
+      ]
+    },
+    {
+      "id": "perf-benchmark",
+      "required": true,
+      "purpose": "Metadata and FIO performance against the published baseline; report only.",
+      "runner": "self-hosted",
+      "runner_kind": "self-hosted",
+      "runner_label_var": "FULL_CHAIN_SELF_HOSTED_RUNNER",
+      "timeout_minutes": 60,
+      "report_only": true,
+      "executor": {
+        "kind": "container",
+        "command": "bash lanes/profiles/perf.sh",
+        "entrypoint": "lanes/profiles/perf.sh",
+        "status": "ready"
+      },
+      "content": [
+        "Metadata suite: create, stat, open, rename and delete",
+        "FIO sequential and random read/write at 64KB, 256KB and 1MB"
+      ],
+      "sources": [
+        "curvine-cli/src/cmds/bench.rs",
+        "crates/client/curvine-bench/src/*.rs",
+        "build/tests/fio-bench.py",
+        "config/full-chain-perf-baseline.json"
+      ]
+    }
+  ],
+  "coverage_roots": [
+    {
+      "repo": "cvtest",
+      "path": "suites/ltp/runtest",
+      "pattern": "*",
+      "owner": "ltp"
+    },
+    {
+      "repo": "curvine",
+      "path": "curvine-tests/regression/tests",
+      "pattern": "*.py",
+      "owner": "daily",
+      "ignore": [
+        "__init__.py"
+      ]
+    },
+    {
+      "repo": "curvine",
+      "path": "curvine-server/tests",
+      "pattern": "*.rs",
+      "owner": "fast"
+    },
+    {
+      "repo": "curvine",
+      "path": "curvine-tests/tests",
+      "pattern": "*.rs",
+      "owner": "fast"
+    },
+    {
+      "repo": "curvine",
+      "path": "curvine-csi/pkg",
+      "pattern": "**/*_test.go",
+      "owner": "csi"
+    }
+  ],
+  "known_gaps": [
+    {
+      "id": "perf-baseline-provenance",
+      "profile": "perf-benchmark",
+      "kind": "baseline_provenance",
+      "blocking": false,
+      "reason": "The historical performance baseline is reconstructed from the 2026-10-05 public report, not from a stored raw run.",
+      "owner_role": "perf-owner",
+      "next_action": "Freeze a raw baseline run and review the reconstructed values."
+    }
+  ]
+}

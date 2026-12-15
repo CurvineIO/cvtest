@@ -7,7 +7,13 @@ mounted Curvine filesystem and emits machine-readable JSON results.
 Usage:
     ./cvtest run --suite ltp:fs_perms_simple --mount /curvine-fuse
     ./cvtest run --suite ltp:fs-cv-smoke     --mount /curvine-fuse \\
-        --ltp /opt/ltp --json out.json
+        --ltp /opt/ltp --json out.json --timeout 1500
+
+    # phase 2 lane contracts (plan.json in, lane.json out)
+    ./cvtest plan --module ltp --suite ltp:posix-cv-smoke --commit <40-hex>
+    ./cvtest lane run --plan plan.json --runs runs/
+    ./cvtest lane run --plan plan.json --dry-run
+    ./cvtest lane report --runs runs/ --out lane.json
 
 Suite naming: <tool>:<suite-file>
     ltp:<name>   -> runltp -f <name>; the command file is looked up in
@@ -17,36 +23,103 @@ Suite naming: <tool>:<suite-file>
 Output JSON contract (compatible with the curvine regression Portal's
 test_summary.json 'ltp_test' block so ltp_test.py parsing carries over):
     {
-      "tool": "ltp", "suite": "...", "status": "completed|completed_with_failures",
+      "tool": "ltp", "suite": "...",
+      "status": "completed|completed_with_failures|timed_out",
       "return_code": n, "log_file": "...",
-      "passed_count": n, "failed_count": n, "total_count": n,
-      "success_rate": f, "test_cases": [{"name": "...", "status": "PASSED|FAILED"}]
+      "passed_count": n, "failed_count": n, "skipped_count": n, "total_count": n,
+      "success_rate": f, "test_cases": [{"name": "...", "status": "PASSED|SKIPPED|FAILED"}]
     }
+    --timeout stops runltp's process group at the deadline; that run reports
+    status "timed_out" plus "timed_out": true and keeps the cases seen so far.
 """
 import argparse
 import json
 import os
-import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
+from cvdeploy.evidence import parse_ltp_cases
+from orchestrator import executor as executor_mod
+from orchestrator import lane as lane_mod
+from orchestrator import modules as module_registry
+from orchestrator import plan as lane_plan
+from orchestrator import scheduler
+from orchestrator.backends.docker import DockerBackend
+
 REPO_ROOT = Path(__file__).resolve().parent
+
+
+def _stop_group(proc, grace=15):
+    """Stop runltp and every process it spawned; sudo stays in the same group."""
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        proc.wait(timeout=grace)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
+def run_ltp(cmd, cwd, env, timeout):
+    """Run runltp to completion or to its deadline; 124 marks a kill."""
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True)
+    if not timeout:
+        return proc.wait(), False
+    try:
+        return proc.wait(timeout=timeout), False
+    except subprocess.TimeoutExpired:
+        _stop_group(proc)
+        return 124, True
+
+
+def run_xfstests(args):
+    """Dispatch to the xfstests module runner; its payload matches LTP's."""
+    runner = REPO_ROOT / "modules" / "xfstests" / "runner.py"
+    cmd = [sys.executable, str(runner),
+           "--suite", args.suite, "--mount", args.mount,
+           "--xfstests", args.xfstests,
+           "--fuse-subtype", args.fuse_subtype,
+           # The default value starts with '-o', which argparse would read as
+           # a flag; the '=' form keeps it attached.
+           "--mount-options=%s" % args.mount_options]
+    if args.scratch:
+        cmd += ["--scratch", args.scratch]
+    if args.json:
+        cmd += ["--json", args.json]
+    if args.log:
+        cmd += ["--log", args.log]
+    if args.timeout:
+        cmd += ["--timeout", str(args.timeout)]
+    print(f"[cvtest] {' '.join(cmd)}", flush=True)
+    return subprocess.run(cmd).returncode
 
 
 def cmd_run(args):
     tool, _, suite = args.suite.partition(":")
-    if tool != "ltp":
-        return fail(f"unknown tool '{tool}' (only 'ltp' is wired so far)")
+    if tool not in ("ltp", "xfstests"):
+        return fail(f"unknown tool '{tool}' (wired: ltp, xfstests)")
     if not suite:
         return fail("--suite must be <tool>:<name>, e.g. ltp:fs_perms_simple")
     if not os.path.isdir(args.mount):
         return fail(f"mount point {args.mount} is not a directory")
+    if tool == "xfstests":
+        return run_xfstests(args)
     if not os.path.isfile(os.path.join(args.ltp, "runltp")):
         return fail(f"runltp not found at {args.ltp} "
                     f"(run tools/ltp/install-ltp.sh {args.ltp})")
+    if args.timeout < 0:
+        return fail("--timeout must be >= 0 (0 disables the deadline)")
 
     # Curated suites ship in this repo; install them into the LTP tree.
     curated = REPO_ROOT / "suites" / "ltp" / "runtest" / suite
@@ -66,27 +139,36 @@ def cmd_run(args):
     # data-heavy tests (fsync01, mkfs variants) don't TBROK on load spikes.
     env = dict(os.environ)
     env.setdefault("LTP_TIMEOUT_MUL", "4")
-    proc = subprocess.run(cmd, cwd=args.ltp, env=env)
+    return_code, expired = run_ltp(cmd, args.ltp, env, args.timeout)
 
-    result = parse_ltp_log(suite, proc.returncode, log_file)
+    result = parse_ltp_log(suite, return_code, log_file)
     payload = {
         "tool": "ltp",
         "suite": suite,
-        "status": "completed" if result["failed"] == 0 else "completed_with_failures",
-        "return_code": proc.returncode,
+        "status": "timed_out"
+        if expired
+        else ("completed" if result["failed"] == 0 else "completed_with_failures"),
+        "return_code": return_code,
         "log_file": str(log_file),
         "passed_count": result["passed"],
         "failed_count": result["failed"],
-        "total_count": result["passed"] + result["failed"],
+        "skipped_count": result["skipped"],
+        "total_count": result["passed"] + result["failed"] + result["skipped"],
         "success_rate": result["rate"],
         "test_cases": result["cases"],
     }
+    if expired:
+        payload["timed_out"] = True
     if args.json:
         Path(args.json).write_text(json.dumps(payload, indent=2) + "\n")
         print(f"[cvtest] JSON written to {args.json}")
-    print(f"[cvtest] {suite}: {result['passed']} passed, {result['failed']} failed "
-          f"({result['rate']:.2f}%) rc={proc.returncode}")
-    return 0 if result["failed"] == 0 and proc.returncode == 0 else 1
+    print(f"[cvtest] {suite}: {result['passed']} passed, {result['failed']} failed, "
+          f"{result['skipped']} skipped ({result['rate']:.2f}%) rc={return_code}")
+    # runltp exits non-zero when TCONF cases are present; a skip-only suite
+    # still passed, so only real failures decide the exit code.
+    if expired:
+        return 1
+    return 0 if result["failed"] == 0 else 1
 
 
 def same_file(a: Path, b: Path) -> bool:
@@ -112,43 +194,158 @@ def sudo_install(src: Path, dest: Path):
 
 
 def parse_ltp_log(suite, return_code, log_file):
-    """Parse runltp's flat log: tag=<name> ... stat=<n> (0 = pass).
+    """Summarize runltp's flat log with the shared LTP stat semantics.
 
-    Mirrors the parser in curvine-tests/regression/tests/ltp_test.py so
-    both consumers agree on semantics (last run wins on repeated tags).
+    stat 0 passes, 32 (TCONF) skips and anything else fails; only the last
+    startup= block counts. The lane's profile runner uses the same parser, so
+    container and profile counts cannot drift.
     """
-    cases = {}
-    if log_file.exists():
-        lines = log_file.read_text(errors="ignore").splitlines()
-        # Only parse after the LAST startup= line (repeat-run safety).
-        start = 0
-        for i in range(len(lines) - 1, -1, -1):
-            if lines[i].strip().startswith("startup="):
-                start = i + 1
-                break
-        for line in lines[start:]:
-            tag = re.search(r"tag=([^\s]+)", line)
-            stat = re.search(r"stat=(\d+)", line)
-            if tag and stat:
-                cases[tag.group(1)] = "PASSED" if int(stat.group(1)) == 0 else "FAILED"
-    if not cases:
-        # Fall back to the suite-level return code.
-        cases[suite] = "PASSED" if return_code == 0 else "FAILED"
-    passed = sum(1 for s in cases.values() if s == "PASSED")
-    failed = len(cases) - passed
-    total = passed + failed
+    cases = parse_ltp_cases(log_file, return_code, suite)
+    passed = sum(1 for status, _ in cases.values() if status == "PASSED")
+    skipped = sum(1 for status, _ in cases.values() if status == "SKIPPED")
+    failed = sum(1 for status, _ in cases.values() if status == "FAILED")
+    total = passed + failed + skipped
     rate = (passed / total * 100.0) if total else 0.0
     return {
         "passed": passed,
         "failed": failed,
+        "skipped": skipped,
         "rate": round(rate, 2),
-        "cases": [{"name": k, "status": v} for k, v in sorted(cases.items())],
+        "cases": [{"name": name, "status": status}
+                  for name, (status, _) in sorted(cases.items())],
     }
 
 
 def fail(msg):
     print(f"cvtest: {msg}", file=sys.stderr)
     return 2
+
+
+def _csv(items):
+    values = []
+    for item in items or []:
+        values.extend(part.strip() for part in item.split(",") if part.strip())
+    return values
+
+
+def _resources(memory, cpus):
+    resources = {}
+    if memory:
+        resources["memory"] = str(memory).strip()
+    if cpus:
+        resources["cpus"] = str(cpus).strip()
+    return resources or None
+
+
+def cmd_plan(args):
+    try:
+        registry = module_registry.load_registry(REPO_ROOT)
+    except module_registry.ContractError as exc:
+        return fail(str(exc))
+    if args.check:
+        try:
+            data = lane_plan.load(args.check)
+        except (OSError, json.JSONDecodeError) as exc:
+            return fail(f"cannot read plan {args.check}: {exc}")
+        errors = lane_plan.validate(data, registry)
+        if errors:
+            for error in errors:
+                print(f"cvtest: plan: {error}", file=sys.stderr)
+            return 2
+        print(f"[cvtest] plan {args.check} is valid "
+              f"(digest {lane_plan.digest(data)})")
+        return 0
+    try:
+        data = lane_plan.build_plan(
+            registry, _csv(args.module), _csv(args.suite), args.commit,
+            repo=args.repo, image=args.image, concurrency=args.concurrency,
+            resources=_resources(args.memory, args.cpus))
+    except module_registry.ContractError as exc:
+        return fail(str(exc))
+    errors = lane_plan.validate(data, registry)
+    if errors:
+        for error in errors:
+            print(f"cvtest: plan: {error}", file=sys.stderr)
+        return 2
+    text = lane_plan.dumps(data)
+    if args.out:
+        Path(args.out).write_text(text)
+    sys.stdout.write(text)
+    print(f"[cvtest] plan jobs={len(data['jobs'])} "
+          f"digest={lane_plan.digest(data)}", file=sys.stderr)
+    return 0
+
+
+def cmd_lane_run(args):
+    try:
+        registry = module_registry.load_registry(REPO_ROOT)
+    except module_registry.ContractError as exc:
+        return fail(str(exc))
+    try:
+        data = lane_plan.load(args.plan)
+    except (OSError, json.JSONDecodeError) as exc:
+        return fail(f"cannot read plan {args.plan}: {exc}")
+    errors = lane_plan.validate(data, registry)
+    if errors:
+        for error in errors:
+            print(f"cvtest: plan: {error}", file=sys.stderr)
+        return 2
+    try:
+        waves = scheduler.waves(data)
+    except ValueError as exc:
+        return fail(str(exc))
+    for index, batch in enumerate(waves, 1):
+        print(f"[cvtest] wave {index}: {' '.join(batch)}")
+    print(f"[cvtest] plan digest {lane_plan.digest(data)}", file=sys.stderr)
+    if args.dry_run:
+        return 0
+    repo = os.environ.get("REPO_DIR", "").strip()
+    if not repo:
+        return fail("lane run needs REPO_DIR (the curvine checkout to build and mount)")
+    for name in ("docker", "timeout"):
+        if not shutil.which(name):
+            return fail("%s is required to run a lane" % name)
+    from lanes import main_lane
+    try:
+        head = subprocess.run(
+            ["git", "-C", repo, "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=True).stdout.strip()
+        version = main_lane.predict_version(repo)
+    except main_lane.LaneError as exc:
+        return fail(str(exc))
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return fail(f"cannot read REPO_DIR {repo}: {exc}")
+    if head != data["revision"]["commit"]:
+        return fail(f"REPO_DIR HEAD {head[:12]} does not match the plan commit "
+                    f"{data['revision']['commit'][:12]}")
+    if version.endswith("-dirty"):
+        return fail("REPO_DIR has uncommitted changes; the lane needs a clean checkout")
+    try:
+        result = executor_mod.Executor(
+            data, args.runs, DockerBackend(), repo, REPO_ROOT, version,
+            lanes=REPO_ROOT / "lanes").run()
+    except executor_mod.ExecutorError as exc:
+        return fail(str(exc))
+    except OSError as exc:
+        return fail(str(exc))
+    return executor_mod.exit_code(result)
+
+
+def cmd_lane_report(args):
+    paths = lane_mod.find_runs(args.runs)
+    if not paths:
+        return fail(f"no run.json under {args.runs}")
+    try:
+        data = lane_mod.aggregate(paths)
+    except (OSError, json.JSONDecodeError) as exc:
+        return fail(f"cannot aggregate runs: {exc}")
+    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    if args.out:
+        Path(args.out).write_text(text)
+    sys.stdout.write(text)
+    print(f"[cvtest] lane {data['status']} jobs={len(data['jobs'])}",
+          file=sys.stderr)
+    return 0
 
 
 def main():
@@ -161,9 +358,59 @@ def main():
                      help="e.g. ltp:fs_perms_simple, ltp:fs-cv-smoke, ltp:syscalls-cv")
     run.add_argument("--mount", required=True, help="Curvine FUSE mount point")
     run.add_argument("--ltp", default="/opt/ltp", help="LTP install prefix (default /opt/ltp)")
+    run.add_argument("--xfstests", default="/opt/xfstests",
+                     help="xfstests install prefix (default /opt/xfstests)")
+    run.add_argument("--scratch", default=None,
+                     help="explicit scratch directory (default <mount>/xfstests/scratch)")
+    run.add_argument("--fuse-subtype", default=".curvine",
+                     help="FUSE_SUBTYP, i.e. /sbin/mount.fuse<subtype> (default .curvine)")
+    run.add_argument("--mount-options", default="-oallow_other,default_permissions",
+                     help="FUSE options handed to the mount helper")
     run.add_argument("--json", help="write results JSON here")
     run.add_argument("--log", help="runltp flat log path (default: tmpfile)")
+    run.add_argument("--timeout", type=int, default=0,
+                     help="wall-clock budget in seconds; 0 disables the deadline")
     run.set_defaults(func=cmd_run)
+
+    plan = sub.add_parser("plan", help="build or check a lane plan (phase 2)")
+    plan.add_argument("--module", action="append",
+                      help="module id (repeat or comma-separate), e.g. ltp")
+    plan.add_argument("--suite", action="append", default=[],
+                      help="suite id to include; default: every suite of the module")
+    plan.add_argument("--commit", default="",
+                      help="40-hex curvine commit the plan tests")
+    plan.add_argument("--repo", default="", help="public repo label, e.g. CurvineIO/curvine")
+    plan.add_argument("--image", default=None, help="default image for jobs")
+    plan.add_argument("--concurrency", type=int, default=2,
+                      help="maximum containers started together (default 2)")
+    plan.add_argument("--memory", default=None,
+                      help="per-container memory limit, e.g. 8g (default: runtime)")
+    plan.add_argument("--cpus", default=None,
+                      help="per-container CPU limit, e.g. 4 or 1.5 (default: runtime)")
+    plan.add_argument("--check", metavar="PLAN",
+                      help="validate an existing plan.json instead of building one")
+    plan.add_argument("--out", help="also write the plan to this path")
+    plan.set_defaults(func=cmd_plan)
+
+    lane = sub.add_parser("lane",
+                          help="inspect a plan and aggregate run evidence (phase 2)")
+    lane_sub = lane.add_subparsers(dest="lane_cmd", required=True)
+
+    lane_run = lane_sub.add_parser("run", help="run a plan: build once, execute its waves")
+    lane_run.add_argument("--plan", required=True)
+    lane_run.add_argument("--runs", default="runs",
+                          help="lane root holding jobs/, build-cache/ and lane.json "
+                               "(default runs/)")
+    lane_run.add_argument("--dry-run", action="store_true",
+                          help="print the launch waves and start nothing")
+    lane_run.set_defaults(func=cmd_lane_run)
+
+    lane_report = lane_sub.add_parser("report",
+                                      help="aggregate run.json files into lane.json")
+    lane_report.add_argument("--runs", required=True,
+                             help="directory holding one or more run.json files")
+    lane_report.add_argument("--out", help="also write lane.json to this path")
+    lane_report.set_defaults(func=cmd_lane_report)
 
     args = ap.parse_args()
     sys.exit(args.func(args))

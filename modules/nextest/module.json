@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "module": "nextest",
+  "kind": "test",
+  "runner": "cargo-nextest",
+  "deploy": false,
+  "build": [
+    "core"
+  ],
+  "params": {
+    "profile": "ci-no-ufs",
+    "features": "curvine-server/fault-injection"
+  },
+  "budget": 7200,
+  "max_parallel": 1
+}

@@ -1,0 +1,6 @@
+#DESCRIPTION:Legacy AIO smoke suite
+# LTP removed runtest/io after 20230929; the aio01/aio02 testcases still ship
+# in the tests image, so the old two-case definition is restored verbatim to
+# keep the seven-suite campaign intact.
+aio01 aio01
+aio02 aio02
