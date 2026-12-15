@@ -33,6 +33,11 @@ class PerfContainerTest(unittest.TestCase):
         self.assertIn("/curvine-fuse", self.text)
         self.assertIn("PERF_TIMEOUT", self.text)
 
+    def test_metadata_gets_the_patched_cluster_config(self):
+        self.assertIn(
+            "--conf /workspace/build/dist/conf/curvine-cluster.toml", self.text)
+        self.assertNotIn("file://", self.text)
+
     def test_a_deploy_failure_is_recorded_before_exiting(self):
         self.assertIn("--status deploy_failed", self.text)
         self.assertIn("--status failed", self.text)

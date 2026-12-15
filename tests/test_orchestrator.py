@@ -286,11 +286,21 @@ class SchedulerTest(unittest.TestCase):
         for batch in waves:
             self.assertLessEqual(len(batch), data["concurrency"])
 
-    def test_module_caps_limit_a_batch(self):
+    def test_module_caps_limit_a_batch_and_perf_runs_alone(self):
         data = make_plan(("ltp", "nextest", "perf"), concurrency=8)
         waves = scheduler.waves(data)
         self.assertEqual(waves[1], [
-            "ltp:posix-cv-smoke", "ltp:fs_perms_simple", "nextest", "perf"])
+            "ltp:posix-cv-smoke", "ltp:fs_perms_simple", "nextest"])
+        for batch in waves:
+            if "perf" in batch:
+                self.assertEqual(batch, ["perf"])
+
+    def test_perf_is_not_batched_with_correctness_jobs(self):
+        data = make_plan(("xfstests", "nextest", "perf"),
+                         suites=["xfstests:generic"], concurrency=2)
+        waves = scheduler.waves(data)
+        self.assertEqual(waves[1], ["nextest", "xfstests:generic"])
+        self.assertEqual(waves[2], ["perf"])
 
     def test_a_cycle_is_refused(self):
         data = make_plan()

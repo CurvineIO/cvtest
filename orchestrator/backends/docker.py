@@ -17,6 +17,12 @@ SYSCTLS = (
     "net.ipv6.conf.default.disable_ipv6=1",
     "net.ipv6.conf.lo.disable_ipv6=1",
 )
+# FUSE client containers open many short-lived worker connections; the
+# default 28k ephemeral ports exhaust under fs-jfs/xfstests churn.
+CLIENT_NET_SYSCTLS = (
+    "net.ipv4.ip_local_port_range=10000 65535",
+    "net.ipv4.tcp_tw_reuse=1",
+)
 LABEL = "curvine-lane=main"
 DEFAULT_NAME = "cvtest-job"
 
@@ -37,6 +43,9 @@ def argv(spec):
         cmd += ["--cpus", spec.cpus]
     for sysctl in SYSCTLS:
         cmd += ["--sysctl", sysctl]
+    if spec.fuse:
+        for sysctl in CLIENT_NET_SYSCTLS:
+            cmd += ["--sysctl", sysctl]
     for source, target, readonly in spec.mounts:
         cmd += ["-v", "%s:%s%s" % (source, target, ":ro" if readonly else "")]
     for key in sorted(spec.env):

@@ -75,6 +75,20 @@ class RowShapeTest(unittest.TestCase):
         self.assertIsNone(perf._json_payload("no payload here"))
 
 
+class MetadataCommandTest(unittest.TestCase):
+    def test_metadata_uses_the_direct_client_baseline(self):
+        cmd = perf._metadata_command(
+            "/test/curvine-cli", "/conf/curvine-cluster.toml", 5000, 40)
+        self.assertEqual(cmd[:3], [
+            "/test/curvine-cli", "--conf", "/conf/curvine-cluster.toml"])
+        self.assertEqual(cmd[cmd.index("--workload") + 1], "metadata")
+        self.assertEqual(cmd[cmd.index("--small-file-count") + 1], "5000")
+        self.assertEqual(cmd[cmd.index("--threads") + 1], "40")
+        self.assertIn("--json", cmd)
+        self.assertNotIn("--path", cmd)
+        self.assertFalse(any("file://" in part for part in cmd))
+
+
 class FioCommandTest(unittest.TestCase):
     def test_default_command_keeps_fio_bench_sizing(self):
         cmd = perf._fio_command("/test/fio-bench.py", "/curvine-fuse", 16)
@@ -134,9 +148,9 @@ class FragmentSchemaTest(unittest.TestCase):
         block = {
             "status": perf._overall(metadata, fio, True),
             "gate_mode": "report_only",
-            "context": {"threads": 16, "small_file_count": 200000,
+            "context": {"threads": 40, "small_file_count": 5000,
                         "duration_seconds": 1234,
-                        "mount": "fuse", "fs_type": "curvine"},
+                        "mount": "client_fuse", "fs_type": "curvine"},
             "metadata": metadata,
             "fio": fio,
             "evidence": {"metadata_json": "perf-metadata.json",

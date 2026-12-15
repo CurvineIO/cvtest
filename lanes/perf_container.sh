@@ -74,6 +74,7 @@ timeout --signal=TERM --kill-after=30s "${PERF_TIMEOUT:-2100}" \
   python3 /cvtest/lanes/profiles/perf_runner.py \
     --repo /workspace \
     --mount /curvine-fuse \
+    --conf /workspace/build/dist/conf/curvine-cluster.toml \
     --baseline /cvtest/config/full-chain-perf-baseline.json \
     --small-file-count "${PERF_SMALL_FILE_COUNT:-5000}" \
     --threads "${PERF_THREADS:-40}" \

@@ -135,6 +135,27 @@ def _fio_command(fio_script, mount, threads, file_size=None, timeout=None,
     return cmd
 
 
+def _metadata_command(cli, conf, small_file_count, threads):
+    """Run the metadata baseline through the direct client (cv:// path).
+
+    The baseline invokes `cv bench --workload metadata` without --path, so the
+    default cv:// base path selects BenchMode::Client. The cluster config is
+    passed explicitly because the CLI only auto-discovers ./conf and would
+    otherwise fall back to localhost:8995 inside the client container.
+    """
+    cmd = [str(cli)]
+    if conf:
+        cmd += ["--conf", str(conf)]
+    cmd += [
+        "bench",
+        "--workload", "metadata",
+        "--small-file-count", str(small_file_count),
+        "--threads", str(threads),
+        "--json",
+    ]
+    return cmd
+
+
 def _dist_binary(repo, name):
     """Locate a built binary: build.sh stages them under dist/lib, not dist/bin."""
     for sub in ("lib", "bin"):
@@ -158,6 +179,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=os.environ.get("REPO_ROOT", "/workspace"))
     parser.add_argument("--mount", required=True)
+    parser.add_argument("--conf", default=None,
+                        help="Cluster config for direct-client metadata mode")
     parser.add_argument("--baseline", default=None)
     parser.add_argument("--out", required=True)
     parser.add_argument("--small-file-count", type=int, default=5000)
@@ -181,14 +204,8 @@ def main(argv=None):
     cli = _dist_binary(repo, "curvine-cli")
     fio_script = repo / "build" / "dist" / "tests" / "fio-bench.py"
 
-    meta_cmd = [
-        str(cli), "bench",
-        "--path", "file://%s/bench-meta" % args.mount,
-        "--workload", "metadata",
-        "--small-file-count", str(args.small_file_count),
-        "--threads", str(args.threads),
-        "--json",
-    ]
+    conf = args.conf or str(repo / "build" / "dist" / "conf" / "curvine-cluster.toml")
+    meta_cmd = _metadata_command(cli, conf, args.small_file_count, args.threads)
     meta_rc, meta_out = _run(meta_cmd, out_dir / "perf-metadata.log")
     meta_payload = _json_payload(meta_out) if meta_rc == 0 else None
     if meta_payload is not None:
@@ -219,7 +236,8 @@ def main(argv=None):
             "small_file_count": args.small_file_count,
             # Wall clock is what the lane budget is calibrated against.
             "duration_seconds": int(time.monotonic() - started),
-            "mount": "fuse",
+            # Metadata uses the direct client path; FIO runs over FUSE.
+            "mount": "client_fuse",
             "fs_type": "curvine",
         },
         "metadata": metadata,

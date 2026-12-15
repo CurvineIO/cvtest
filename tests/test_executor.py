@@ -593,7 +593,9 @@ class DockerArgvTest(unittest.TestCase):
         self.assertEqual(sysctls, [
             "net.ipv6.conf.all.disable_ipv6=1",
             "net.ipv6.conf.default.disable_ipv6=1",
-            "net.ipv6.conf.lo.disable_ipv6=1"])
+            "net.ipv6.conf.lo.disable_ipv6=1",
+            "net.ipv4.ip_local_port_range=10000 65535",
+            "net.ipv4.tcp_tw_reuse=1"])
         mounts = [argv[index + 1] for index, item in enumerate(argv) if item == "-v"]
         self.assertEqual(mounts, ["/host/repo:/workspace", "/host/cvtest:/cvtest:ro"])
         envs = [argv[index + 1] for index, item in enumerate(argv) if item == "-e"]
@@ -616,6 +618,15 @@ class DockerArgvTest(unittest.TestCase):
         argv = docker.argv(self.spec(memory="8g", cpus="1.5"))
         self.assertEqual(argv[argv.index("--memory") + 1], "8g")
         self.assertEqual(argv[argv.index("--cpus") + 1], "1.5")
+
+    def test_client_port_sysctls_are_only_added_for_fuse_containers(self):
+        argv = docker.argv(self.spec(fuse=False))
+        sysctls = [argv[index + 1] for index, item in enumerate(argv)
+                   if item == "--sysctl"]
+        self.assertEqual(sysctls, [
+            "net.ipv6.conf.all.disable_ipv6=1",
+            "net.ipv6.conf.default.disable_ipv6=1",
+            "net.ipv6.conf.lo.disable_ipv6=1"])
 
 
 class CliTest(unittest.TestCase):

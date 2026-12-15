@@ -12,6 +12,7 @@ def waves(plan):
     deps = {job["id"]: set(job.get("depends_on", [])) for job in jobs}
     module = {job["id"]: job.get("module") for job in jobs}
     limit = {job["id"]: job.get("max_parallel", 1) for job in jobs}
+    kind = {job["id"]: job.get("kind") for job in jobs}
     concurrency = plan.get("concurrency", 1)
 
     remaining = [jid for jid in order]
@@ -24,6 +25,13 @@ def waves(plan):
         batch = []
         used = {}
         for job_id in ready:
+            # Performance measurements must never share hosts with another
+            # job, so a perf job always occupies a wave by itself.
+            if kind[job_id] == "perf":
+                if batch:
+                    continue
+                batch.append(job_id)
+                break
             key = module[job_id]
             if used.get(key, 0) >= limit[job_id]:
                 continue
