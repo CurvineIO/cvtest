@@ -37,8 +37,8 @@ nightly driver never publishes it. Publication is an explicit local action:
 | Control | Meaning |
 | --- | --- |
 | `tools/publish_public_report.py` | Validates the report and dispatches it; defaults `--repo CurvineIO/test-reports`, `--kind container-lane`, `--channel release`. `TEST_REPORTS_REPO` and `TEST_REPORTS_CHANNEL` override the defaults; `GH_TOKEN` or `GITHUB_TOKEN` is required; payload limit is 60000 bytes. `--withdraw` dispatches `<event_type>-withdraw` from `--meta` and does not require `--report`. |
-| `tools/nightly/publish_night.py` | Marker-guarded wrapper for one mirrored night: `--run <mirror> --mode agent\|fallback`, defaults `--repo szbr00/test-reports` (staging), `--channel release`, `--state` under the workstation state directory (`NIGHTLY_STATE`), `--max-age-hours 24` (`NIGHTLY_MAX_AGE_HOURS`). Refuses `CurvineIO/test-reports` unless `PUBLISH_ALLOW_UPSTREAM=1`. Resolves the token from `GH_TOKEN`/`GITHUB_TOKEN`, then `gh auth token`, then gh's `hosts.yml`. |
-| `.github/workflows/container-nightly.yml` `report-ops` | Manual `workflow_dispatch` with `withdraw: true` and a non-empty `withdraw_date` (`YYYY-MM-DD`); dispatches the container-lane withdrawal to `vars.TEST_REPORTS_REPO` (default `szbr00/test-reports`) on `vars.TEST_REPORTS_CHANNEL` (default `probe`) with `secrets.TEST_REPORTS_DISPATCH_TOKEN`. |
+| `tools/nightly/publish_night.py` | Marker-guarded wrapper for one mirrored night: `--run <mirror> --mode agent\|fallback`, defaults `--repo CurvineIO/test-reports`, `--channel release`, `--state` under the workstation state directory (`NIGHTLY_STATE`), `--max-age-hours 24` (`NIGHTLY_MAX_AGE_HOURS`). Markers include the destination repo and channel, so changing destination republishes the night once. Resolves the token from `GH_TOKEN`/`GITHUB_TOKEN`, then `gh auth token`, then gh's `hosts.yml`. |
+| `.github/workflows/container-nightly.yml` `report-ops` | Manual `workflow_dispatch` with `withdraw: true` and a non-empty `withdraw_date` (`YYYY-MM-DD`); dispatches the container-lane withdrawal to `vars.TEST_REPORTS_REPO` (default `CurvineIO/test-reports`) on `vars.TEST_REPORTS_CHANNEL` (default `release`) with `secrets.TEST_REPORTS_DISPATCH_TOKEN`. |
 
 A classic PAT would need the `repo` scope; a fine-grained token needs
 **Contents: read and write** on the destination repository. The receiving
@@ -75,14 +75,14 @@ to the nightly host. Stale evidence is refused instead of being republished.
 
 ## Rollout and withdrawal
 
-Landing happens against the staging repository (`szbr00/test-reports`, Pages at
-`https://szbr00.github.io/test-reports/`) with the `probe` channel, so no
-informal report ever reaches the published listing. Promotion changes the
-destination to `CurvineIO/test-reports` and the channel to `release`; when
-using `publish_night.py`, `PUBLISH_ALLOW_UPSTREAM=1` is also required. The
+Production nightly reports land in `CurvineIO/test-reports` on the `release`
+channel. The staging repository (`szbr00/test-reports`, Pages at
+`https://szbr00.github.io/test-reports/`) remains available for format
+experiments by passing `--repo szbr00/test-reports` and normally
+`--channel probe`, so informal reports never reach the published listing. The
 `report-ops` workflow uses `vars.TEST_REPORTS_REPO`,
 `vars.TEST_REPORTS_CHANNEL` and `secrets.TEST_REPORTS_DISPATCH_TOKEN` for
-withdrawals.
+withdrawals; their defaults are `CurvineIO/test-reports` and `release`.
 
 If a report does land by mistake, `workflow_dispatch` with `withdraw: true` and
 a non-empty `withdraw_date` runs the `report-ops` job, which dispatches
@@ -327,9 +327,9 @@ probe posts are pruned after 3 days.
    (`publish_public_report.py --repo szbr00/test-reports --channel probe`, or
    `publish_night.py --repo szbr00/test-reports --channel probe`); confirm a
    probe post is committed under `content/_probe` but never rendered.
-5. Promote to `CurvineIO/test-reports` with `--channel release` (and
-   `PUBLISH_ALLOW_UPSTREAM=1` for `publish_night.py`) only after the Hugo build
-   succeeds, then verify the published URL returns 200 and that the prune steps
-   remove only their own retention window. For manual withdrawal through the
-   workflow, set `vars.TEST_REPORTS_REPO`, `vars.TEST_REPORTS_CHANNEL` and
+5. After the Hugo build succeeds, dispatch the production report to
+   `CurvineIO/test-reports` with `--channel release`, then verify the published
+   URL returns 200 and that the prune steps remove only their own retention
+   window. For manual withdrawal through the workflow, set
+   `vars.TEST_REPORTS_REPO`, `vars.TEST_REPORTS_CHANNEL` and
    `secrets.TEST_REPORTS_DISPATCH_TOKEN`.

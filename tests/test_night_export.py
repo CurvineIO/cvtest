@@ -130,7 +130,8 @@ class PublishTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_publish(self, mode, rc=0, repo="szbr00/test-reports", dry_run=False):
+    def run_publish(self, mode, rc=0, repo="CurvineIO/test-reports",
+                    dry_run=False):
         result = SimpleNamespace(returncode=rc, stdout="dispatched", stderr="")
         with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), \
                 mock.patch.object(publish.subprocess, "run",
@@ -177,12 +178,16 @@ class PublishTest(unittest.TestCase):
             self.run_publish("fallback", rc=1)
         self.assertIsNone(self.marker())
 
-    def test_upstream_repo_needs_explicit_opt_in(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("PUBLISH_ALLOW_UPSTREAM", None)
-            with self.assertRaises(publish.PublishError):
-                publish.publish(str(self.night), "agent", "CurvineIO/test-reports",
-                                "release", self.state)
+    def test_default_destination_is_upstream(self):
+        self.assertEqual(publish.DEFAULT_REPO, "CurvineIO/test-reports")
+
+    def test_destination_change_publishes_same_night_again(self):
+        self.run_publish("agent", repo="szbr00/test-reports")
+        self.assertEqual(self.marker()["repo"], "szbr00/test-reports")
+        code, runner = self.run_publish("agent", repo="CurvineIO/test-reports")
+        self.assertEqual(code, 0)
+        runner.assert_called_once()
+        self.assertEqual(self.marker()["repo"], "CurvineIO/test-reports")
 
     def test_dry_run_does_not_write_marker(self):
         code, runner = self.run_publish("fallback", dry_run=True)

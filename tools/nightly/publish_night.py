@@ -5,10 +5,13 @@ The agent loop calls ``--mode agent`` after it has injected failure
 attribution; the fallback timer calls ``--mode fallback`` at the deadline. A
 completion marker under the state directory makes the operation idempotent:
 
-- ``fallback`` publishes only when no marker exists for the night, so it never
-  overwrites an attributed report;
+- ``fallback`` publishes only when no marker exists for the destination, so it
+  never overwrites an attributed report;
 - ``agent`` republishes over a fallback marker, but skips its own identical
   output.
+
+Markers record the destination repository and channel, so switching target
+publishes the same night once to the new destination.
 
 The report itself still goes through tools/publish_public_report.py, which
 re-validates and dispatches it. Tokens are read from GH_TOKEN/GITHUB_TOKEN,
@@ -18,7 +21,7 @@ or written.
 Environment:
     NIGHTLY_MIRROR        local mirror root, default /data/cvtest-nightly-mirror
     NIGHTLY_STATE         publish markers, default /data/cvtest-nightly-state
-    TEST_REPORTS_REPO     destination, default szbr00/test-reports
+    TEST_REPORTS_REPO     destination, default CurvineIO/test-reports
     TEST_REPORTS_CHANNEL  release or probe, default release
 
 Usage:
@@ -42,8 +45,7 @@ RUN_DIR_RE = re.compile(r"\d{8}T\d{6}Z")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ROOT = Path(__file__).resolve().parents[2]
 PUBLISHER = ROOT / "tools" / "publish_public_report.py"
-UPSTREAM_REPO = "curvineio/test-reports"
-DEFAULT_REPO = "szbr00/test-reports"
+DEFAULT_REPO = "CurvineIO/test-reports"
 
 
 class PublishError(Exception):
@@ -169,8 +171,12 @@ def _sha256(path):
     return digest.hexdigest()
 
 
-def should_publish(mode, marker, sha):
+def should_publish(mode, marker, sha, repo, channel):
     if marker is None:
+        return True
+    same_target = (str(marker.get("repo", "")).lower() == repo.lower()
+                   and marker.get("channel") == channel)
+    if not same_target:
         return True
     if mode == "fallback":
         return False
@@ -185,16 +191,12 @@ def publish(run_dir, mode, repo, channel, state, dry_run=False,
         if age > max_age_hours:
             raise PublishError("night %s started %.1fh ago; refusing stale "
                                "evidence" % (stamp, age))
-    if repo.lower() == UPSTREAM_REPO \
-            and os.environ.get("PUBLISH_ALLOW_UPSTREAM") != "1":
-        raise PublishError("refusing to publish upstream without "
-                           "PUBLISH_ALLOW_UPSTREAM=1")
     if channel not in ("release", "probe"):
         raise PublishError("channel must be release or probe")
     sha = _sha256(report)
     marker_file = _marker_path(state, stamp)
     marker = _load_json(marker_file) if marker_file.is_file() else None
-    if not should_publish(mode, marker, sha):
+    if not should_publish(mode, marker, sha, repo, channel):
         print("[publish] %s already published (%s); nothing to do"
               % (stamp, (marker or {}).get("mode", "unknown")), file=sys.stderr)
         return 0

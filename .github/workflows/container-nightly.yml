@@ -47,8 +47,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      TEST_REPORTS_REPO: ${{ vars.TEST_REPORTS_REPO || 'szbr00/test-reports' }}
-      TEST_REPORTS_CHANNEL: ${{ vars.TEST_REPORTS_CHANNEL || 'probe' }}
+      TEST_REPORTS_REPO: ${{ vars.TEST_REPORTS_REPO || 'CurvineIO/test-reports' }}
+      TEST_REPORTS_CHANNEL: ${{ vars.TEST_REPORTS_CHANNEL || 'release' }}
       GH_TOKEN: ${{ secrets.TEST_REPORTS_DISPATCH_TOKEN }}
       WITHDRAW_DATE: ${{ inputs.withdraw_date }}
     steps:
