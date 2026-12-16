@@ -220,15 +220,21 @@ injected by the local agent loop, not by the lane — see
   harness-reported `failed`.
 - `risks[]`: up to eight sentences for the Follow-up section.
 
-With that evidence the report renders `### Failure analysis` (one `#### <group id>`
-block per group: class, failure layer, confidence, root cause, recommendation,
-issue), `### Failed case summary` (`Case | Suite | Status | Key error | Root
-group`), `### Common root-cause groups`, one bullet per group recommendation under
-`### Next actions`, `- Related issue: **<n>**` under `### Defects and fixes`, the
-`risks[]` bullets, and a `Failure attribution` row in Quality gates. That row
-reports attribution quality only; it never turns a GO into a NO-GO. A case that
-names a group no `failure_groups` entry declares loses the reference: it reads as
-unattributed and the gate row goes FAIL.
+With that evidence the report renders `### Failure analysis` with one
+`#### <group id>: <n> failed cases (...)` block per root-cause group: class,
+layer, confidence, root cause, recommendation, issue, and a table of the cases
+assigned to that group (`Case | Baseline | Key error`, or
+`Case | Suite | Baseline | Key error` when the group spans suites). Cases are
+enumerated by group rather than repeated in separate sections: when groups exist
+the report omits `### New failures`, `### Known failures`,
+`### Failed case summary` and `### Common root-cause groups`, and any case
+without a group link renders under `### Unattributed failures`. With no groups
+the report keeps the `New failures` / `Known failures` lists and the failed-case
+summary fallback. The report also renders `- Related issue: **<n>**` under
+`### Defects and fixes`, the `risks[]` bullets, and a `Failure attribution` row
+in Quality gates. That row reports attribution quality only; it never turns a GO
+into a NO-GO. A case that names a group no `failure_groups` entry declares loses
+the reference: it reads as unattributed and the gate row goes FAIL.
 
 Free text is the only place the public report quotes the lane, so it passes a
 stricter filter than the rest of the document — 80 characters for a key error or a

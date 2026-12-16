@@ -433,6 +433,7 @@ def _failure_groups(run):
             "hypothesis": _safe_text(entry.get("hypothesis"), TEXT_MAX),
             "recommendation": _safe_text(entry.get("recommendation"), TEXT_MAX),
             "issue": issue if isinstance(issue, str) and SAFE_ISSUE_RE.match(issue) else None,
+            "cases": _unique(_safe_cases(entry.get("cases"))),
         })
     return groups
 
@@ -586,6 +587,33 @@ def _case_section(title, cases, count=None, missing=None):
     return lines
 
 
+def _case_table(rows, include_suite):
+    columns = ["Case"] + (["Suite"] if include_suite else []) + ["Baseline", "Key error"]
+    table_rows = []
+    for row in rows[:MAX_CASES]:
+        cells = [row["case"]]
+        if include_suite:
+            cells.append(row["suite"] or "-")
+        cells += [row["classification"], row["error"] or "-"]
+        table_rows.append(cells)
+    lines = _table(columns, table_rows)
+    if len(rows) > MAX_CASES:
+        lines += ["", "**%d** more failed cases are not shown." % (len(rows) - MAX_CASES)]
+    return lines
+
+
+def _case_count_text(rows):
+    counts = {"new": 0, "known": 0, "unclassified": 0}
+    for row in rows:
+        counts[row["classification"]] += 1
+    parts = ["%d %s" % (counts[key], key) for key in ("new", "known", "unclassified")
+             if counts[key]]
+    text = "%d failed %s" % (len(rows), _plural(len(rows), "case"))
+    if parts:
+        text += " (" + ", ".join(parts) + ")"
+    return text
+
+
 def _module_rows(profiles):
     """Fold profile rows into one row per module, preserving first-seen order."""
     order = []
@@ -646,7 +674,20 @@ def render(run, run_dir, profiles=None, baseline=None):
     group_ids = {group["id"] for group in groups}
     records = []
     seen_records = set()
+    new_names = set()
+    known_names = set()
+    case_suites = {}
     for item in details:
+        classified = item["known"] is not None or item["new"] is not None
+        if classified:
+            for name in item["new_cases"]:
+                new_names.add(name)
+                case_suites.setdefault(name, item["suite"])
+            for name in item["known_cases"]:
+                known_names.add(name)
+                case_suites.setdefault(name, item["suite"])
+        known_set = set(item["known_cases"])
+        new_set = set(item["new_cases"])
         for record in item["case_records"]:
             row = dict(record)
             # A case record without its own package falls back to the suite it
@@ -655,11 +696,55 @@ def render(run, run_dir, profiles=None, baseline=None):
             row["suite"] = row["suite"] or item["suite"]
             if row["group"] not in group_ids:
                 row["group"] = None
+            if classified and row["case"] in known_set:
+                row["classification"] = "known"
+            elif classified and row["case"] in new_set:
+                row["classification"] = "new"
+            else:
+                row["classification"] = "unclassified"
             key = (row["case"], row["group"], row["suite"])
             if key in seen_records:
                 continue
             seen_records.add(key)
             records.append(row)
+    if groups:
+        # Grouped reports own the full case listing: classified cases without a
+        # per-case record still get a row, and a group whose cases were captured
+        # only in its declaration still renders its table.
+        record_names = {row["case"] for row in records}
+        case_group = {}
+        for group in groups:
+            for name in group["cases"]:
+                case_group.setdefault(name, group["id"])
+        for name in sorted(new_names | known_names):
+            if name in record_names:
+                continue
+            records.append({
+                "case": name,
+                "suite": case_suites.get(name),
+                "status": "FAILED",
+                "error": None,
+                "group": case_group.get(name),
+                "classification": "known" if name in known_names else "new",
+            })
+            record_names.add(name)
+        for group in groups:
+            existing = {row["case"] for row in records if row["group"] == group["id"]}
+            for name in group["cases"]:
+                if name in existing or name in record_names:
+                    continue
+                classification = ("known" if name in known_names
+                                  else "new" if name in new_names else "unclassified")
+                records.append({
+                    "case": name,
+                    "suite": case_suites.get(name),
+                    "status": "FAILED",
+                    "error": None,
+                    "group": group["id"],
+                    "classification": classification,
+                })
+                existing.add(name)
+                record_names.add(name)
 
     suite_total = len(details)
     suite_passed = sum(1 for item in details if item["status"] == "PASS")
@@ -970,23 +1055,6 @@ def render(run, run_dir, profiles=None, baseline=None):
                            or not go)
     if failed_or_known:
         lines += ["## Failures and attribution", ""]
-        if groups:
-            lines += ["### Failure analysis", ""]
-            for group in groups:
-                lines += ["#### " + group["id"], ""]
-                if group["class"]:
-                    lines.append("- Class: **%s**" % group["class"])
-                if group["layer"]:
-                    lines.append("- Failure layer: **%s**" % group["layer"])
-                if group["confidence"]:
-                    lines.append("- Root-cause confidence: **%s**" % group["confidence"])
-                if group["hypothesis"]:
-                    lines.append("- Root cause: %s" % group["hypothesis"])
-                if group["recommendation"]:
-                    lines.append("- Recommendation: %s" % group["recommendation"])
-                if group["issue"]:
-                    lines.append("- Issue: **%s**" % group["issue"])
-                lines.append("")
         # A known-only suite has an empty new_cases list, not a missing one: only a
         # suite with no classification file falls back to the raw failures, or the
         # known cases would be published as regressions.
@@ -996,11 +1064,67 @@ def render(run, run_dir, profiles=None, baseline=None):
                          if item["known"] is not None or item["new"] is not None
                          else item["failed_cases"]))
         known_cases = _unique(case for item in details for case in item["known_cases"])
-        lines += _case_section(
-            "New failures", new_cases, len(new_cases),
-            "No new failures." if not new_total else None)
-        if known_total or known_cases:
-            lines += _case_section("Known failures", known_cases, len(known_cases))
+        if groups:
+            lines += ["### Failure analysis", ""]
+            record_counts = {"new": 0, "known": 0, "unclassified": 0}
+            for record in records:
+                record_counts[record["classification"]] += 1
+            breakdown = ["%d %s" % (record_counts[key], key)
+                         for key in ("new", "known", "unclassified")
+                         if record_counts[key]]
+            summary = ("Failed cases are grouped by root cause: **%d** root-cause %s, "
+                       "**%d** failed case %s"
+                       % (len(groups), _plural(len(groups), "group"),
+                          len(records), _plural(len(records), "record")))
+            if breakdown:
+                summary += " (" + ", ".join(breakdown) + ")"
+            lines += [summary + ". Cases are listed under their group below.", ""]
+            for group in groups:
+                case_rows = [record for record in records
+                             if record["group"] == group["id"]]
+                block = ["#### %s: %s"
+                         % (group["id"], _case_count_text(case_rows)), ""]
+                bullets = []
+                meta = []
+                if group["class"]:
+                    meta.append("Class: **%s**" % group["class"])
+                if group["layer"]:
+                    meta.append("layer: **%s**" % group["layer"])
+                if group["confidence"]:
+                    meta.append("confidence: **%s**" % group["confidence"])
+                if group["issue"]:
+                    meta.append("issue: **%s**" % group["issue"])
+                if meta:
+                    bullets.append("- " + "; ".join(meta))
+                if group["hypothesis"]:
+                    bullets.append("- Root cause: " + group["hypothesis"])
+                if group["recommendation"]:
+                    bullets.append("- Recommendation: " + group["recommendation"])
+                suites = _unique(row["suite"] for row in case_rows)
+                if len(suites) == 1:
+                    bullets.append("- Suite: **%s**" % suites[0])
+                if bullets:
+                    block += bullets + [""]
+                if case_rows:
+                    block += _case_table(case_rows, include_suite=len(suites) > 1)
+                else:
+                    block.append("No failed case records were captured for this group.")
+                block.append("")
+                lines += block
+            unattributed = [record for record in records if not record["group"]]
+            if unattributed:
+                lines += ["### Unattributed failures", ""]
+                suites = _unique(row["suite"] for row in unattributed)
+                if len(suites) == 1:
+                    lines += ["- Suite: **%s**" % suites[0], ""]
+                lines += _case_table(unattributed, include_suite=len(suites) > 1)
+                lines.append("")
+        else:
+            lines += _case_section(
+                "New failures", new_cases, len(new_cases),
+                "No new failures." if not new_total else None)
+            if known_total or known_cases:
+                lines += _case_section("Known failures", known_cases, len(known_cases))
         if attribution:
             phase = attribution.get("phase")
             reason = attribution.get("reason")
@@ -1011,7 +1135,7 @@ def render(run, run_dir, profiles=None, baseline=None):
         elif status == "failed":
             lines += ["### Attribution", "",
                       "Source-test failures are classified against the known baseline.", ""]
-        if records:
+        if records and not groups:
             lines += ["### Failed case summary", ""]
             lines += _table(
                 ["Case", "Suite", "Status", "Key error", "Root group"],
@@ -1050,16 +1174,6 @@ def render(run, run_dir, profiles=None, baseline=None):
                 ["Suite", "Reported failures", "Case names", "Delta"],
                 rows)
             lines.append("")
-        if groups:
-            lines += ["### Common root-cause groups", ""]
-            for group in groups:
-                lines += ["#### " + group["id"], ""]
-                lines.append("- Model class: **%s**; confidence: **%s**"
-                             % (group["class"] or "unknown_failure",
-                                group["confidence"] or "low"))
-                if group["recommendation"]:
-                    lines.append("- Recommendation: %s" % group["recommendation"])
-                lines.append("")
 
     stale = _unique(case for item in details for case in (item["stale_cases"] or []))
     # The nextest lane reports its own baseline count; the report owns the
@@ -1097,11 +1211,6 @@ def render(run, run_dir, profiles=None, baseline=None):
         lines.append("The nightly lane reruns automatically. Keep the baseline under review.")
     else:
         lines.append("Fix the failures and rerun the lane; do not publish a GO decision.")
-    recommendations = _unique(group["recommendation"] for group in groups
-                               if group["recommendation"])
-    if recommendations:
-        lines.append("")
-        lines += ["- " + item for item in recommendations]
     lines += ["", "## Publication note", "",
               "This public report contains only sanitized test outcomes. Private execution evidence remains internal.",
               ""]

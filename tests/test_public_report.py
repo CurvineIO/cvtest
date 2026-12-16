@@ -486,8 +486,13 @@ class RenderTest(unittest.TestCase):
             "recommendation": "rerun the recovery test",
         }]
         text, meta = self.render(run_dir, run)
-        self.assertIn("### New failures\n\nNo new failures.", text)
-        self.assertIn("### Known failures\n\n- " + case, text)
+        self.assertIn("#### g-known-snapshot: 1 failed case (1 known)", text)
+        self.assertIn("- Class: **pre_existing_failure**; layer: **product**; "
+                      "confidence: **high**", text)
+        self.assertIn("| Case | Baseline | Key error |", text)
+        self.assertIn("| " + case + " | known | snapshot marker missing |", text)
+        self.assertNotIn("### New failures", text)
+        self.assertNotIn("### Known failures", text)
         self.assertEqual([], rpr.validate_document(text, meta["date"]))
         self.assert_public(text)
 
@@ -544,7 +549,7 @@ class AttributionTest(unittest.TestCase):
              "group": "g-ltp-eio"},
         ])
         self.assertNotIn("18:56:15", text)
-        self.assertIn("| fetch01 | ltp:posix-cv-smoke | FAILED | - | g-ltp-eio |", text)
+        self.assertIn("| fetch01 | unclassified | - |", text)
         self.assertEqual([], rpr.validate_document(text, meta["date"]))
 
     def test_failure_analysis_reaches_the_report(self):
@@ -556,16 +561,21 @@ class AttributionTest(unittest.TestCase):
         ], risks=["Replay path still returns EIO"])
         self.assertEqual("NO-GO", meta["verdict"])
         self.assertIn("### Failure analysis", text)
-        self.assertIn("#### g-ltp-eio", text)
+        self.assertIn("#### g-ltp-eio: 2 failed cases (2 unclassified)", text)
+        self.assertIn("- Class: **pre_existing_failure**; layer: **product**; "
+                      "confidence: **medium**; issue: **1701**", text)
         self.assertIn("- Root cause: Replay returns EIO on the journal path", text)
-        self.assertIn("- Issue: **1701**", text)
-        self.assertIn("### Failed case summary", text)
-        self.assertIn("| fetch01 | ltp:posix-cv-smoke | FAILED | EIO on replay | g-ltp-eio |", text)
-        self.assertIn("| fetch02 | ltp:posix-cv-smoke | FAILED | - | g-ltp-eio |", text)
+        self.assertIn("- Recommendation: Rerun after the replay fix lands", text)
+        self.assertIn("- Suite: **ltp:posix-cv-smoke**", text)
+        self.assertIn("| Case | Baseline | Key error |", text)
+        self.assertIn("| fetch01 | unclassified | EIO on replay |", text)
+        self.assertIn("| fetch02 | unclassified | - |", text)
+        self.assertNotIn("### New failures", text)
+        self.assertNotIn("### Known failures", text)
+        self.assertNotIn("### Failed case summary", text)
+        self.assertNotIn("### Common root-cause groups", text)
         self.assertIn("| Suite | Reported failures | Source failures | Delta |", text)
         self.assertIn("| ltp:posix-cv-smoke | 2 | 3 | -1 |", text)
-        self.assertIn("### Common root-cause groups", text)
-        self.assertIn("- Model class: **pre_existing_failure**; confidence: **medium**", text)
         self.assertIn("- Related issue: **1701**", text)
         self.assertIn("- Replay path still returns EIO", text)
         self.assertIn("| Failure attribution | "
@@ -580,7 +590,10 @@ class AttributionTest(unittest.TestCase):
             {"case": "fetch02", "status": "FAILED"},
         ])
         self.assertIn("1/2 failed case records attributed; 1 root-cause group | FAIL |", text)
-        self.assertIn("| fetch02 | ltp:posix-cv-smoke | FAILED | - | - |", text)
+        self.assertIn("#### g-ltp-eio: 1 failed case (1 unclassified)", text)
+        self.assertIn("### Unattributed failures", text)
+        self.assertIn("| fetch02 | unclassified | - |", text)
+        self.assertEqual(1, text.count("| fetch02 |"))
 
     def test_unpublishable_text_is_dropped_not_escaped(self):
         group = dict(GROUP_EIO, hypothesis="See http://example.com issue",
@@ -591,7 +604,7 @@ class AttributionTest(unittest.TestCase):
         ], groups=(group,), risks=["See https://example.com before rerunning"])
         self.assertNotIn("- Root cause:", text)
         self.assertNotIn("- Recommendation:", text)
-        self.assertIn("| fetch01 | ltp:posix-cv-smoke | FAILED | - | g-ltp-eio |", text)
+        self.assertIn("| fetch01 | unclassified | - |", text)
         self.assertIn("No known risks were recorded.", text)
         self.assertEqual([], rpr.validate_document(text))
 
@@ -604,7 +617,7 @@ class AttributionTest(unittest.TestCase):
              "group": "g-ltp-eio"},
         ])
         self.assertNotIn("c" * 64, text)
-        self.assertIn("| fetch01 | ltp:posix-cv-smoke | FAILED | - | g-ltp-eio |", text)
+        self.assertIn("| fetch01 | unclassified | - |", text)
 
     def test_an_unlisted_mount_root_is_still_an_absolute_path(self):
         # The lane invents mount names, so the rule cannot list known roots.
@@ -612,7 +625,7 @@ class AttributionTest(unittest.TestCase):
             {"case": "fetch01", "status": "FAILED",
              "error": "chown(/nvme1/acl01) returned errno 13", "group": "g-ltp-eio"},
         ])
-        self.assertIn("| fetch01 | ltp:posix-cv-smoke | FAILED | - | g-ltp-eio |", text)
+        self.assertIn("| fetch01 | unclassified | - |", text)
         self.assertNotIn("/nvme1", text)
 
     def test_a_unit_slash_is_not_a_path(self):
@@ -620,8 +633,7 @@ class AttributionTest(unittest.TestCase):
             {"case": "fetch01", "status": "FAILED", "error": "throughput under 10 GiB/s",
              "group": "g-ltp-eio"},
         ])
-        self.assertIn("| fetch01 | ltp:posix-cv-smoke | FAILED | throughput under 10 GiB/s |"
-                      " g-ltp-eio |", text)
+        self.assertIn("| fetch01 | unclassified | throughput under 10 GiB/s |", text)
 
     def test_no_evidence_keeps_every_attribution_block_absent(self):
         run_dir, run = make_run(self.tmp, status="failed", suites=[suite(
@@ -629,8 +641,8 @@ class AttributionTest(unittest.TestCase):
             {"total": 53, "passed": 51, "failed": 2, "skipped": 0},
             result=LTP_FAIL, failed_cases=[])])
         text, meta = rpr.render(run, run_dir)
-        for heading in ("### Failure analysis", "### Failed case summary",
-                        "### Common root-cause groups"):
+        for heading in ("### Failure analysis", "### Unattributed failures",
+                        "### Failed case summary", "### Common root-cause groups"):
             self.assertNotIn(heading, text)
         self.assertNotIn("| Failure attribution |", text)
         self.assertNotIn("- Related issue:", text)
