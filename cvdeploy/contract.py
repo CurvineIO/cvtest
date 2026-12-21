@@ -58,6 +58,7 @@ PATCH_KEYS = [
     "fuse.log.log_dir",
     "log.log_dir",
     "client.master_addrs",
+    "client.short_circuit",
 ]
 
 FAULT_PATCH_KEYS = [

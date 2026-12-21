@@ -239,7 +239,12 @@ class ScenarioRunner:
         self.state_flags = {}
         self.token = None
         self.seed = int(self.env.get("CHAOS_SCENARIO_SEED", "20261221"))
-        self.output_dir = os.path.join(self.env.get("RUNS_DIR", "/runs"), "chaos")
+        self.fill_release_timeout = float(
+            self.env.get("CHAOS_FILL_RELEASE_TIMEOUT", "5"))
+        runs_dir = self.env.get("RUNS_DIR", "/runs")
+        run_id = self.env.get("RUN_ID") or ""
+        self.output_dir = (os.path.join(runs_dir, run_id, "chaos") if run_id
+                           else os.path.join(runs_dir, "chaos"))
 
     def log(self, message):
         elapsed = int((time.monotonic() - self.started_monotonic) * 1000)
@@ -302,7 +307,7 @@ class ScenarioRunner:
         if self.scenario.get("id") != scenario_id:
             raise ScenarioError("blocked", "environment_unsupported",
                                 "scenario id mismatch")
-        self.scenario_dir = os.path.join(self.env["RUNS_DIR"], "chaos")
+        self.scenario_dir = self.output_dir
         os.makedirs(self.scenario_dir, exist_ok=True)
         try:
             self.manifest, self.ports = manifest_mod.load(self.env["CHAOS_MANIFEST"])
@@ -973,15 +978,23 @@ class ScenarioRunner:
         self.check("fill_cleaned", bool(cleaned.get("ok")),
                    "removed=%d" % len(cleaned.get("removed") or []))
         audit = self.helper_audit()
+        disk_after = ((audit.get("disk") or {}).get(target) or {}).get("free")
+        tolerance = 16 * 1024 * 1024
+        # XFS can lag behind unlink when returning freed blocks to statvfs.
+        release_deadline = time.monotonic() + self.fill_release_timeout
+        while (isinstance(disk_before, int) and isinstance(disk_after, int)
+               and disk_after < disk_before - tolerance
+               and time.monotonic() < release_deadline):
+            time.sleep(0.2)
+            audit = self.helper_audit()
+            disk_after = ((audit.get("disk") or {}).get(target) or {}).get("free")
         self.final_audit = audit
         self.environment_full["server_final"] = audit
         remaining = [item for item in audit.get("fill") or [] if item.get("target") == target]
         self.check("fill_file_absent", not remaining, "remaining=%d" % len(remaining))
-        disk_after = ((audit.get("disk") or {}).get(target) or {}).get("free")
         released = None
         if isinstance(disk_before, int) and isinstance(disk_after, int):
             released = disk_after - disk_before
-            tolerance = 16 * 1024 * 1024
             self.check("disk_space_released",
                        disk_after >= disk_before - tolerance,
                        "delta_bytes=%d tolerance=%d" % (released, tolerance))

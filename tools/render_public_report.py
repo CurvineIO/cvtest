@@ -560,7 +560,9 @@ def compute_verdict(run, details):
         # A known failure is still a failure: the release decision stays NO-GO
         # even when every failed case is pre-existing in the baseline.
         return "NO-GO", new_total, known_total
-    if status == "passed" and details:
+    raw_chaos = run.get("chaos")
+    has_chaos = bool(raw_chaos) if isinstance(raw_chaos, (dict, list)) else False
+    if status == "passed" and (details or has_chaos):
         return "GO", new_total, known_total
     return "NO-GO", new_total, known_total
 

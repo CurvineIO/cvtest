@@ -13,6 +13,7 @@ modules (nextest, curvine-ci) run without a cluster.
 * one failing job does not stop the rest, and `lane.json` records every job.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -55,6 +56,14 @@ def exit_code(lane_doc):
 
 def _safe(value):
     return SAFE_RE.sub("-", value).strip("-")
+
+
+def _chaos_instance_id(safe_id):
+    value = "p2-chaos-%s" % safe_id
+    if len(value) <= 32:
+        return value
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:8]
+    return "%s-%s" % (value[:23], digest)
 
 
 def _dirty(repo):
@@ -616,7 +625,7 @@ class Executor:
         from lanes import profile_manifest
         try:
             data = profile_manifest.build(
-                self.repo, self._image(job), "p2-chaos-%s" % safe_id,
+                self.repo, self._image(job), _chaos_instance_id(safe_id),
                 "/curvine-fuse", ports=ports)
         except SystemExit as exc:
             raise ExecutorError("cannot build chaos manifest: %s" % exc)

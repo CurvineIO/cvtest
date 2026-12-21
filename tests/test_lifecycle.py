@@ -258,6 +258,14 @@ class TeardownTest(unittest.TestCase):
             self.assertFalse(lifecycle._umount("/x", 5, lifecycle._Log()))
         run.assert_not_called()
 
+    def test_unmounts_curvinefs_fstype(self):
+        entries = [{"fstype": "fuse.curvinefs", "mount_point": "/x"}, None]
+        with mock.patch.object(lifecycle, "mount_entry", side_effect=entries), \
+                mock.patch.object(lifecycle.subprocess, "run") as run:
+            self.assertTrue(lifecycle._umount("/x", 5, lifecycle._Log()))
+        run.assert_called_once_with(
+            ["umount", "/x"], check=True, capture_output=True, timeout=5)
+
 
 class StopGroupTest(unittest.TestCase):
     def _run_named(self, name):

@@ -45,6 +45,7 @@ class PatchTest(unittest.TestCase):
         self.assertIn("web_port = 19002", text)
         self.assertIn('data_dir = ["[DISK]/var/lib/curvine-cvtest/p1-local/data"]', text)
         self.assertIn('master_addrs = [{hostname = "192.0.2.10", port = 18995}]', text)
+        self.assertIn("short_circuit = false", text)
         self.assertIn("log_dir = %s" % ('"%s"' % LOGS), text)
         self.assertGreaterEqual(text.count('log_dir = "%s"' % LOGS), 4)
         self.assertNotIn("\n]", text)  # no orphaned array terminator
@@ -63,6 +64,7 @@ class PatchTest(unittest.TestCase):
             parsed["client"]["master_addrs"],
             [{"hostname": "192.0.2.10", "port": 18995}],
         )
+        self.assertIs(parsed["client"]["short_circuit"], False)
 
     def test_unknown_section_fails(self):
         with open(self.conf, "r", encoding="utf-8") as handle:

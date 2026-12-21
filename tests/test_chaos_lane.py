@@ -446,6 +446,16 @@ class ExecutorChaosTest(unittest.TestCase):
         meta = json.loads((Path(runner.cache_dir) / "build.json").read_text())
         self.assertEqual(meta["features"], ["curvine-server/fault-injection"])
 
+    def test_chaos_instance_id_fits_manifest_limit(self):
+        self.assertEqual(executor._chaos_instance_id("chaos-master-rpc-error"),
+                         "p2-chaos-chaos-master-rpc-error")
+        journal = executor._chaos_instance_id("chaos-master-journal-crash")
+        flush = executor._chaos_instance_id("chaos-master-journal-after-flush-crash")
+        for value in (journal, flush):
+            self.assertLessEqual(len(value), 32)
+            self.assertRegex(value, r"^[a-z0-9-]{1,32}$")
+        self.assertNotEqual(journal, flush)
+
     def test_chaos_split_job_wires_env_token_manifest_and_evidence(self):
         plan_doc = self.make_plan()
         self.populate_cache(plan_doc)
@@ -1084,6 +1094,56 @@ class LifecycleFaultTest(unittest.TestCase):
                          ["CURVINE_FAULT_CRASH_POINT"])
         self.assertTrue(saved["readiness"]["process"]["ok"])
 
+    def test_restart_uses_build_dir_artifact_paths(self):
+        manifest = json.loads(json.dumps(self.manifest))
+        manifest["artifact"] = {
+            "source": "build_dir", "version": "main-dec55ca3",
+            "path": "/workspace/build/dist", "arch": "x86_64",
+        }
+        paths = lifecycle.instance_paths(manifest)
+        self.assertEqual(paths["install"], "/workspace/build/dist")
+        self.assertEqual(paths["conf"],
+                         "/workspace/build/dist/conf/curvine-cluster.toml")
+        self.cluster()
+        topology = split.SplitConfig(
+            server_host="192.0.2.10", client_host="192.0.2.11").topology("server")
+        client = split.SplitConfig(
+            server_host="192.0.2.10", client_host="192.0.2.11").topology("client")
+        started = []
+        fake_popen = SimpleNamespace(poll=lambda: None)
+
+        def fake_start(name, argv, cwd, out_path, env):
+            started.append((name, argv, cwd, out_path, env))
+            return {"name": name, "pid": 900, "pgid": 900,
+                    "started_at": "2026-12-21T00:00:00Z"}, fake_popen
+
+        with mock.patch.object(lifecycle, "_stop_group", return_value=True), \
+                mock.patch.object(lifecycle, "_fault_token", return_value=TOKEN), \
+                mock.patch.object(lifecycle, "_start", side_effect=fake_start), \
+                mock.patch.object(lifecycle, "_wait_endpoint", return_value=True), \
+                mock.patch.object(lifecycle, "_alive", return_value=True):
+            lifecycle.restart_service(manifest, self.services(), "master",
+                                      topology=topology)
+        self.assertEqual(started[-1][1][0],
+                         "/workspace/build/dist/lib/curvine-server")
+        self.assertEqual(started[-1][1][1:], [
+            "--service", "master", "--conf",
+            "/workspace/build/dist/conf/curvine-cluster.toml"])
+
+        with mock.patch.object(lifecycle, "_stop_group", return_value=True), \
+                mock.patch.object(lifecycle, "_umount", return_value=True), \
+                mock.patch.object(lifecycle, "_fault_token", return_value=TOKEN), \
+                mock.patch.object(lifecycle, "_start", side_effect=fake_start), \
+                mock.patch.object(lifecycle, "mount_entry",
+                                  return_value={"mount_point": "m"}), \
+                mock.patch.object(lifecycle, "_probe_data_path",
+                                  return_value=(True, "")), \
+                mock.patch.object(lifecycle, "_alive", return_value=True):
+            lifecycle.restart_fuse(manifest, self.services(), topology=client)
+        self.assertEqual(started[-1][1][:3], [
+            "/workspace/build/dist/lib/curvine-fuse", "--conf",
+            "/workspace/build/dist/conf/curvine-cluster.toml"])
+
     def services(self):
         return {"master_rpc": 18995, "journal_rpc": 18996, "worker_rpc": 18997,
                 "master_web": 19001, "worker_web": 19002}
@@ -1553,6 +1613,25 @@ class MergeAndReportTest(unittest.TestCase):
             # Invalid slugs are dropped rather than echoed into the public report.
             self.assertNotIn(needle, text)
             self.assertEqual([], rpr.validate_document(text, meta["date"]))
+
+    def test_public_report_go_for_chaos_only_aggregate(self):
+        block = self.merge(fragment())
+        run = self.report_run([block])
+        run["suites"] = []
+        run["deploy"] = []
+        profiles = [{
+            "name": "chaos:master-rpc-error", "preflight": "NOT_RECORDED",
+            "result": "PASS", "duration_ms": 1000, "class": "passed",
+            "cleanup": "PASSED"}]
+        rpr_dir = Path(self.tmp.name) / "report_run3"
+        rpr_dir.mkdir(parents=True)
+        text, meta = rpr.render(run, str(rpr_dir), profiles)
+        self.assertEqual([], rpr.validate_document(text, meta["date"]))
+        self.assertEqual("GO", meta["verdict"])
+        self.assertIn("Container lane **PASSED**; ran **1** profiles in **1** module", text)
+        self.assertIn("All **1** module passed with no failures.", text)
+        self.assertIn("| Chaos | Report only; scenario verdicts never block a release | "
+                      "1 scenarios; 1 passed, 0 failed | PASS |", text)
 
     def test_public_report_accepts_list_blocks_and_preserves_non_chaos_render(self):
         blocks = [self.merge(fragment()),

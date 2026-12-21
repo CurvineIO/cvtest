@@ -55,10 +55,15 @@ def state_root():
 
 def instance_paths(manifest):
     work = manifest["instance"]["work_dir"]
+    artifact = manifest.get("artifact") or {}
+    if artifact.get("source") == "build_dir" and artifact.get("path"):
+        install = artifact["path"]
+    else:
+        install = os.path.join(work, "install")
     return {
         "work_dir": work,
-        "install": os.path.join(work, "install"),
-        "conf": os.path.join(work, "install", "conf", "curvine-cluster.toml"),
+        "install": install,
+        "conf": os.path.join(install, "conf", "curvine-cluster.toml"),
         "logs": manifest["dirs"]["logs"],
         "cluster": os.path.join(work, "cluster.json"),
     }
@@ -687,7 +692,7 @@ def _umount(path, timeout, log):
     entry = mount_entry(path)
     if entry is None:
         return True
-    if entry["fstype"] not in ("fuse", "fuse.curvine"):
+    if entry["fstype"] not in ("fuse", "fuse.curvine", "fuse.curvinefs"):
         log("refusing to umount %s: fstype=%s" % (path, entry["fstype"]))
         return False
     for attempt in range(2):

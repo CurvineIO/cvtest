@@ -147,6 +147,7 @@ def _verify(conf_path, manifest, ports, topology):
             'master_addrs = [{hostname = %s, port = %d}]'
             % (_quote(master_host), ports["master_rpc"]),
         ),
+        ("client.short_circuit", "short_circuit = false"),
     ]
     fault = manifest.get("fault_injection") or {}
     if isinstance(fault, dict) and fault.get("enabled") is True:
@@ -220,6 +221,10 @@ def patch(conf_path, manifest, ports, topology):
         '[{hostname = %s, port = %d}]' % (_quote(master_host), ports["master_rpc"]),
         errors,
     )
+    # The client and server roles run in separate containers, so an apparent
+    # hostname match with the worker does not mean the worker data dir is
+    # reachable from FUSE.
+    _set_scalar(lines, "client", "short_circuit", "false", errors)
 
     fault = manifest.get("fault_injection") or {}
     fault_enabled = isinstance(fault, dict) and fault.get("enabled") is True

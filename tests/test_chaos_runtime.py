@@ -1205,7 +1205,7 @@ class RunnerCoreTest(unittest.TestCase):
         self.assertEqual(runner.health_call.call_args, mock.call("GET", "/health", timeout=5))
         events = [e["event"] for e in runner.timeline]
         self.assertEqual(events, ["preflight_start", "preflight_ready"])
-        self.assertTrue((self.runs / "chaos").is_dir())
+        self.assertTrue((self.runs / "run-1" / "chaos").is_dir())
 
     def assert_load_error(self, runner, status, reason, contains, check=None):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -2332,6 +2332,7 @@ class RunnerFillTest(unittest.TestCase):
         runner = self.prepare(final=self.initial(
             fill=[{"target": "worker_data", "size": 2 * 1024 * 1024}],
             disk={"worker_data": {"free": 1_000_000_000}}))
+        runner.fill_release_timeout = 0
         runner.scenario_fill()
         checks = {c["name"]: c["ok"] for c in runner.checks}
         self.assertFalse(checks["fill_file_absent"])
@@ -2345,6 +2346,25 @@ class RunnerFillTest(unittest.TestCase):
         self.assertNotIn("disk_space_released",
                          {c["name"] for c in runner.checks})
         self.assertIsNone(runner.evidence["fill"]["disk_delta_bytes"])
+
+    def test_fill_waits_for_delayed_disk_release(self):
+        runner = self.prepare(final=self.initial(
+            disk={"worker_data": {"free": 9_000_000_000}}))
+        runner.helper.audit.side_effect = [
+            self.during(),
+            self.initial(disk={"worker_data": {"free": 9_000_000_000}}),
+            self.initial(),
+        ]
+        runner.fill_release_timeout = 1
+        with mock.patch.object(chaos_runner.time, "sleep") as sleep:
+            runner.scenario_fill()
+        sleep.assert_called_once_with(0.2)
+        self.assertEqual(runner.helper.audit.call_count, 3)
+        checks = {c["name"]: c["ok"] for c in runner.checks}
+        self.assertTrue(checks["disk_space_released"], checks)
+        self.assertEqual(runner.evidence["fill"]["disk_after_clean_free"],
+                         10_000_000_000)
+        self.assertEqual(runner.evidence["fill"]["disk_delta_bytes"], 0)
 
     def test_fill_clean_errors_keep_flag(self):
         runner = self.prepare()
