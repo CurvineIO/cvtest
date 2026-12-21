@@ -6,6 +6,7 @@ import os
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import tarfile
 import time
@@ -54,10 +55,15 @@ def state_root():
 
 def instance_paths(manifest):
     work = manifest["instance"]["work_dir"]
+    artifact = manifest.get("artifact") or {}
+    if artifact.get("source") == "build_dir" and artifact.get("path"):
+        install = artifact["path"]
+    else:
+        install = os.path.join(work, "install")
     return {
         "work_dir": work,
-        "install": os.path.join(work, "install"),
-        "conf": os.path.join(work, "install", "conf", "curvine-cluster.toml"),
+        "install": install,
+        "conf": os.path.join(install, "conf", "curvine-cluster.toml"),
         "logs": manifest["dirs"]["logs"],
         "cluster": os.path.join(work, "cluster.json"),
     }
@@ -352,7 +358,12 @@ def host_checks(manifest, ports, topology=None):
     if work == root or not work.startswith(root + os.sep):
         return False, "state_conflict", "work_dir %s is not under %s" % (work, root)
 
-    for name, port in role_ports(ports, role).items():
+    bound_ports = dict(role_ports(ports, role))
+    fault = manifest.get("fault_injection") or {}
+    if (role == "server" and isinstance(fault, dict)
+            and fault.get("enabled") is True and fault.get("control_port")):
+        bound_ports["chaos_control"] = fault["control_port"]
+    for name, port in bound_ports.items():
         if not _port_free(port, topology["master_host"]):
             return False, "port_conflict", "port %s=%d is in use" % (name, port)
     return True, None, ""
@@ -546,6 +557,44 @@ def prepare_artifact(manifest, paths, log):
 
 
 # ---------------------------------------------------------------------------
+# Fault-injection token handling
+# ---------------------------------------------------------------------------
+
+
+def _fault_token(manifest):
+    fault = manifest.get("fault_injection") or {}
+    if not isinstance(fault, dict) or fault.get("enabled") is not True:
+        return None
+    path = fault.get("token_file")
+    if not isinstance(path, str) or not path.startswith("/runs/"):
+        raise ValueError("fault_injection.token_file is missing")
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        raise ValueError("fault token file is unavailable: %s" % exc.strerror)
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise ValueError("fault token file must be a regular file")
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        raise ValueError("fault token file must not be accessible by group or others")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            token = handle.read(513)
+    except OSError as exc:
+        raise ValueError("cannot read fault token file: %s" % exc.strerror)
+    token = token.strip()
+    if not token or len(token) > 512 or any(ch.isspace() for ch in token):
+        raise ValueError("fault token is empty or malformed")
+    return token
+
+
+def _apply_fault_env(manifest, env):
+    fault = manifest.get("fault_injection") or {}
+    if isinstance(fault, dict) and fault.get("enabled") is True:
+        env[fault["auth_token_env"]] = _fault_token(manifest)
+    return env
+
+
+# ---------------------------------------------------------------------------
 # Process control
 # ---------------------------------------------------------------------------
 
@@ -643,7 +692,7 @@ def _umount(path, timeout, log):
     entry = mount_entry(path)
     if entry is None:
         return True
-    if entry["fstype"] not in ("fuse", "fuse.curvine"):
+    if entry["fstype"] not in ("fuse", "fuse.curvine", "fuse.curvinefs"):
         log("refusing to umount %s: fstype=%s" % (path, entry["fstype"]))
         return False
     for attempt in range(2):
@@ -821,6 +870,12 @@ def up(manifest, ports, log=None, stages=None, topology=None):
         env["CURVINE_MASTER_HOSTNAME"] = topology["master_host"]
         env["CURVINE_WORKER_HOSTNAME"] = topology["worker_host"]
         env["CURVINE_CLIENT_HOSTNAME"] = topology["client_host"]
+        try:
+            _apply_fault_env(manifest, env)
+        except ValueError as exc:
+            _stage(stages, "deploy", "failed", 0, "config_patch_failed")
+            _fail(paths, cluster, "deploy", "config_patch_failed", str(exc), log)
+            raise DeployFailure("deploy", "config_patch_failed", str(exc))
         server = os.path.join(paths["install"], "lib", "curvine-server")
         fuse_bin = os.path.join(paths["install"], "lib", "curvine-fuse")
         conf = paths["conf"]
@@ -944,6 +999,229 @@ def up(manifest, ports, log=None, stages=None, topology=None):
         _write_cluster(paths, cluster, log)
         _stage(stages, "readiness", "passed", time.time() - start)
         return cluster
+    finally:
+        _unlock(lock)
+
+
+RESTART_ENV_KEYS = (
+    "CURVINE_FAULT_CRASH_POINT",
+    "CURVINE_FAULT_CRASH_AFTER",
+    "CURVINE_FAULT_CRASH_HITS",
+)
+
+
+def restart_service(manifest, ports, service, topology=None, extra_env=None, log=None):
+    """Restart one server service in place and wait for its RPC endpoint."""
+    log = log or _Log()
+    topology = _require_topology(topology)
+    if topology["role"] != "server":
+        raise DeployFailure("deploy", "config_patch_failed", "restart requires the server role")
+    if service not in ("master", "worker"):
+        raise DeployFailure("deploy", "config_patch_failed", "unknown service %s" % service)
+    extra = dict(extra_env or {})
+    unknown = sorted(set(extra) - set(RESTART_ENV_KEYS))
+    if unknown:
+        raise DeployFailure(
+            "deploy", "config_patch_failed", "unsupported restart env keys: %s" % ",".join(unknown)
+        )
+    paths = instance_paths(manifest)
+    lock = _lock(os.path.join(state_root(), "deploy.lock"))
+    if lock is None:
+        raise DeployFailure("preflight", "state_conflict", "another deploy holds the lock")
+    try:
+        cluster = read_cluster(paths)
+        if cluster is None or cluster.get("state") != "ready":
+            raise DeployFailure("preflight", "state_conflict", "cluster is not ready")
+        processes = cluster.get("processes", [])
+        index = None
+        old = None
+        for position, proc in enumerate(processes):
+            if proc.get("name") == service:
+                index = position
+                old = proc
+                break
+        if old is None:
+            raise DeployFailure("preflight", "state_conflict", "%s process not recorded" % service)
+        if not _stop_group(
+            old.get("pgid"), manifest["timeouts"]["teardown"], log, "curvine-server"
+        ):
+            raise DeployFailure("teardown", "stop_timeout", "%s did not stop" % service)
+
+        env = os.environ.copy()
+        for key, value in (manifest.get("env") or {}).items():
+            env[key] = value
+        env["CURVINE_MASTER_HOSTNAME"] = topology["master_host"]
+        env["CURVINE_WORKER_HOSTNAME"] = topology["worker_host"]
+        env["CURVINE_CLIENT_HOSTNAME"] = topology["client_host"]
+        try:
+            _apply_fault_env(manifest, env)
+        except ValueError as exc:
+            _fail(paths, cluster, "deploy", "config_patch_failed", str(exc), log)
+            raise DeployFailure("deploy", "config_patch_failed", str(exc))
+        for key, value in extra.items():
+            env[key] = str(value)
+
+        server = os.path.join(paths["install"], "lib", "curvine-server")
+        conf = paths["conf"]
+        try:
+            new_proc, popen = _start(
+                service,
+                [server, "--service", service, "--conf", conf],
+                paths["work_dir"],
+                os.path.join(paths["logs"], "%s.out" % service),
+                env,
+            )
+        except OSError as exc:
+            _fail(paths, cluster, "deploy", "process_start_failed", str(exc), log)
+            raise DeployFailure("deploy", "process_start_failed", str(exc))
+        processes[index] = new_proc
+        cluster.setdefault("restarts", []).append(
+            {
+                "at": now_iso(),
+                "service": service,
+                "old_pid": old.get("pid"),
+                "new_pid": new_proc["pid"],
+                "env_keys": sorted(extra),
+            }
+        )
+        if len(cluster["restarts"]) > 100:
+            del cluster["restarts"][:-100]
+        _write_cluster(paths, cluster, log)
+
+        host = topology["master_host"] if service == "master" else topology["worker_host"]
+        port = ports["master_rpc"] if service == "master" else ports["worker_rpc"]
+        deadline = time.time() + manifest["timeouts"]["startup"]
+        try:
+            ready = _wait_endpoint(service, popen, host, port, deadline)
+        except DeployFailure as exc:
+            _stop_group(
+                new_proc["pgid"], manifest["timeouts"]["teardown"], log, "curvine-server"
+            )
+            _fail(paths, cluster, exc.phase, exc.reason, exc.message, log)
+            raise
+        if not ready:
+            _stop_group(
+                new_proc["pgid"], manifest["timeouts"]["teardown"], log, "curvine-server"
+            )
+            message = "%s endpoint not ready" % service
+            _fail(paths, cluster, "readiness", "startup_timeout", message, log)
+            raise DeployFailure("readiness", "startup_timeout", message)
+        cluster["readiness"]["process"] = {
+            "ok": all(_alive(proc["pid"]) for proc in cluster["processes"]),
+            "last_error": None,
+            "checked_at": now_iso(),
+        }
+        _write_cluster(paths, cluster, log)
+        return {"service": service, "process": new_proc, "old_pid": old.get("pid")}
+    finally:
+        _unlock(lock)
+
+
+def restart_fuse(manifest, ports, topology=None, log=None):
+    """Restart the FUSE client process and wait for mount and data-path readiness."""
+    log = log or _Log()
+    topology = _require_topology(topology)
+    if topology["role"] != "client":
+        raise DeployFailure("deploy", "config_patch_failed", "restart fuse requires the client role")
+    paths = instance_paths(manifest)
+    lock = _lock(os.path.join(state_root(), "deploy.lock"))
+    if lock is None:
+        raise DeployFailure("preflight", "state_conflict", "another deploy holds the lock")
+    try:
+        cluster = read_cluster(paths)
+        if cluster is None or cluster.get("state") != "ready":
+            raise DeployFailure("preflight", "state_conflict", "cluster is not ready")
+        processes = cluster.get("processes", [])
+        index = None
+        old = None
+        for position, proc in enumerate(processes):
+            if proc.get("name") == "fuse":
+                index = position
+                old = proc
+                break
+        if old is None:
+            raise DeployFailure("preflight", "state_conflict", "fuse process not recorded")
+        if not _stop_group(
+            old.get("pgid"), manifest["timeouts"]["teardown"], log, "curvine-fuse"
+        ):
+            raise DeployFailure("teardown", "stop_timeout", "fuse did not stop")
+        mount_path = manifest["instance"]["mount_path"]
+        if not _umount(mount_path, manifest["timeouts"]["teardown"], log):
+            _fail(paths, cluster, "teardown", "umount_failed", "could not unmount fuse", log)
+            raise DeployFailure("teardown", "umount_failed", "could not unmount fuse")
+
+        env = os.environ.copy()
+        for key, value in (manifest.get("env") or {}).items():
+            env[key] = value
+        env["CURVINE_MASTER_HOSTNAME"] = topology["master_host"]
+        env["CURVINE_WORKER_HOSTNAME"] = topology["worker_host"]
+        env["CURVINE_CLIENT_HOSTNAME"] = topology["client_host"]
+        try:
+            _apply_fault_env(manifest, env)
+        except ValueError as exc:
+            _fail(paths, cluster, "deploy", "config_patch_failed", str(exc), log)
+            raise DeployFailure("deploy", "config_patch_failed", str(exc))
+        fuse_bin = os.path.join(paths["install"], "lib", "curvine-fuse")
+        fuse_argv = [fuse_bin, "--conf", paths["conf"], "--mnt-path", mount_path]
+        fuse_argv += list(manifest["fuse"].get("mount_options") or [])
+        try:
+            os.makedirs(mount_path, exist_ok=True)
+            new_proc, popen = _start(
+                "fuse", fuse_argv, paths["work_dir"],
+                os.path.join(paths["logs"], "fuse.out"), env,
+            )
+        except OSError as exc:
+            _fail(paths, cluster, "deploy", "process_start_failed", str(exc), log)
+            raise DeployFailure("deploy", "process_start_failed", str(exc))
+        processes[index] = new_proc
+        cluster.setdefault("restarts", []).append(
+            {
+                "at": now_iso(),
+                "service": "fuse",
+                "old_pid": old.get("pid"),
+                "new_pid": new_proc["pid"],
+                "env_keys": [],
+            }
+        )
+        if len(cluster["restarts"]) > 100:
+            del cluster["restarts"][:-100]
+        _write_cluster(paths, cluster, log)
+
+        deadline = time.time() + manifest["timeouts"]["readiness"]
+        mount_ok = False
+        while time.time() < deadline:
+            if popen.poll() is not None:
+                _fail(
+                    paths, cluster, "deploy", "process_start_failed",
+                    "fuse exited with code %s" % popen.returncode, log,
+                )
+                raise DeployFailure(
+                    "deploy", "process_start_failed",
+                    "fuse exited with code %s" % popen.returncode,
+                )
+            if mount_entry(mount_path) is not None:
+                mount_ok = True
+                break
+            time.sleep(0.5)
+        if not mount_ok:
+            _stop_group(new_proc["pgid"], manifest["timeouts"]["teardown"], log, "curvine-fuse")
+            _fail(paths, cluster, "readiness", "mount_not_ready", "mount did not appear", log)
+            raise DeployFailure("readiness", "mount_not_ready", "mount did not appear")
+        probe_ok, probe_error = _probe_data_path(mount_path)
+        if not probe_ok:
+            _stop_group(new_proc["pgid"], manifest["timeouts"]["teardown"], log, "curvine-fuse")
+            _fail(paths, cluster, "readiness", "data_path_unavailable", probe_error, log)
+            raise DeployFailure("readiness", "data_path_unavailable", probe_error)
+        stamp = now_iso()
+        cluster["readiness"]["process"] = {
+            "ok": all(_alive(proc["pid"]) for proc in cluster["processes"]),
+            "last_error": None,
+            "checked_at": stamp,
+        }
+        cluster["readiness"]["mount"] = {"ok": True, "last_error": None, "checked_at": stamp}
+        cluster["readiness"]["data_path"] = {"ok": True, "last_error": None, "checked_at": stamp}
+        _write_cluster(paths, cluster, log)
+        return {"service": "fuse", "process": new_proc, "old_pid": old.get("pid")}
     finally:
         _unlock(lock)
 

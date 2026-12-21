@@ -32,6 +32,15 @@ REASONS = [
     "stop_timeout",
     "umount_failed",
     "cleanup_incomplete",
+    "fault_not_reached",
+    "oracle_safety_violation",
+    "oracle_liveness_timeout",
+    "recovery_failed",
+    "environment_unsupported",
+    "external_interference",
+    "harness_error",
+    "cleanup_failed",
+    "scenario_aborted",
 ]
 
 PATCH_KEYS = [
@@ -49,6 +58,12 @@ PATCH_KEYS = [
     "fuse.log.log_dir",
     "log.log_dir",
     "client.master_addrs",
+    "client.short_circuit",
+]
+
+FAULT_PATCH_KEYS = [
+    "fault_injection.enabled",
+    "fault_injection.auth_token_env",
 ]
 
 DENY_MOUNT_PATHS = {"/", "/proc", "/sys", "/dev", "/boot", "/etc"}

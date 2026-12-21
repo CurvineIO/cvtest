@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "worker-fill-cleanup",
+  "title": "Bounded Worker data directory fill",
+  "description": "Write a bounded 64 MiB fill file into the Worker data directory, verify disk accounting and continued service safety, then remove the file and confirm space is released.",
+  "category": "resource",
+  "fault_class": "bounded_disk_fill",
+  "fault": {
+    "kind": "fill",
+    "component": "server",
+    "target": "worker_data",
+    "size_mb": 64
+  },
+  "expect": {
+    "operation_observed": "fill_present"
+  }
+}

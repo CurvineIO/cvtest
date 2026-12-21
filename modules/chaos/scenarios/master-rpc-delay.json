@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "id": "master-rpc-delay",
+  "title": "Master synchronous RPC delay",
+  "description": "Delay one synchronous Master RPC by 800 ms and verify the request still succeeds with the expected latency and intact data.",
+  "category": "metadata",
+  "fault_class": "code_failpoint",
+  "fault": {
+    "kind": "failpoint",
+    "component": "master",
+    "endpoint": "master_web",
+    "rule_id": "chaos-master-rpc-delay",
+    "point": "master.rpc.before_sync_dispatch",
+    "trigger": {
+      "after": 0,
+      "max_hits": 1,
+      "probability": 1.0
+    },
+    "action": {
+      "type": "delay",
+      "duration_ms": 800
+    },
+    "matcher": {
+      "rpc_code": 2
+    }
+  },
+  "expect": {
+    "trigger": "success",
+    "min_latency_ms": 500,
+    "target_state": "present"
+  }
+}

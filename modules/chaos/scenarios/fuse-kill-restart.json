@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "fuse-kill-restart",
+  "title": "FUSE process kill and remount",
+  "description": "Kill the local FUSE daemon with SIGKILL, remount through cvdeploy, and verify baseline data and new writes recover on the mount.",
+  "category": "client",
+  "fault_class": "client_process_kill",
+  "fault": {
+    "kind": "fuse",
+    "component": "fuse",
+    "operation": "kill",
+    "signal": "SIGKILL",
+    "restart": true
+  },
+  "expect": {
+    "operation_observed": "process_dead"
+  }
+}

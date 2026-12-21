@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "master-rpc-error",
+  "title": "Master synchronous RPC error",
+  "description": "Return an error before dispatching one synchronous Master RPC and verify the rejected mutation leaves no entry while the existing baseline stays intact.",
+  "category": "metadata",
+  "fault_class": "code_failpoint",
+  "fault": {
+    "kind": "failpoint",
+    "component": "master",
+    "endpoint": "master_web",
+    "rule_id": "chaos-master-rpc-error",
+    "point": "master.rpc.before_sync_dispatch",
+    "trigger": {
+      "after": 0,
+      "max_hits": 1,
+      "probability": 1.0
+    },
+    "action": {
+      "type": "return_error",
+      "error": {
+        "message": "cvtest chaos injected master RPC failure"
+      }
+    },
+    "matcher": {
+      "rpc_code": 2
+    }
+  },
+  "expect": {
+    "trigger": "failure",
+    "target_state": "absent"
+  }
+}

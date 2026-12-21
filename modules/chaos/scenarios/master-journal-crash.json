@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "master-journal-crash",
+  "title": "Master crash before journal enqueue",
+  "description": "Crash the Master before a metadata mutation enters the journal, restart it, and verify the uncommitted mutation is absent while committed baseline data survives.",
+  "category": "metadata",
+  "fault_class": "crash_consistency",
+  "fault": {
+    "kind": "failpoint",
+    "component": "master",
+    "endpoint": "master_web",
+    "rule_id": "chaos-master-journal-crash",
+    "point": "master.journal.before_enqueue",
+    "trigger": {
+      "after": 0,
+      "max_hits": 1,
+      "probability": 1.0
+    },
+    "action": {
+      "type": "crash"
+    }
+  },
+  "expect": {
+    "trigger": "crash",
+    "target_state": "absent",
+    "restart": "master"
+  }
+}

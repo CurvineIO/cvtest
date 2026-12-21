@@ -16,6 +16,8 @@ Environment (also accepted as flags):
     RUN_NEXTEST   0/1, default 1
     RUN_PERF      0/1, default 1
     RUN_CURVINE_CI 0/1, default 1
+    RUN_CHAOS     0/1, default 0 (phase-1 report-only rollout)
+    CHAOS_SCENARIOS comma-separated scenario ids (default: all when enabled)
     CONCURRENCY    container concurrency, default 1
     RUNS_ROOT      parent dir for the night, default /data/cvtest-nightly-runs
     RUNS_KEEP      timestamped night dirs to keep under RUNS_ROOT, default 3;
@@ -115,7 +117,8 @@ def prepare_repo(repo, fetch, branch, remote):
     require_clean(repo)
 
 
-def plan_env(repo, image, suites, nextest, perf, curvine_ci, concurrency):
+def plan_env(repo, image, suites, nextest, perf, curvine_ci, concurrency,
+             chaos=False, scenarios=""):
     return {
         "COMMIT": repo_head(repo),
         "IMAGE": image,
@@ -123,6 +126,8 @@ def plan_env(repo, image, suites, nextest, perf, curvine_ci, concurrency):
         "RUN_NEXTEST": "1" if nextest else "0",
         "RUN_PERF": "1" if perf else "0",
         "RUN_CURVINE_CI": "1" if curvine_ci else "0",
+        "RUN_CHAOS": "1" if chaos else "0",
+        "CHAOS_SCENARIOS": scenarios,
         "CONCURRENCY": str(concurrency),
     }
 
@@ -244,7 +249,9 @@ def main(argv=None):
                        not args.no_perf and nightly_plan.enabled(os.environ, "RUN_PERF"),
                        not args.no_curvine_ci and nightly_plan.enabled(
                            os.environ, "RUN_CURVINE_CI"),
-                       args.concurrency)
+                       args.concurrency,
+                       chaos=nightly_plan.enabled(os.environ, "RUN_CHAOS", False),
+                       scenarios=os.environ.get("CHAOS_SCENARIOS", ""))
         registry = registry_mod.load_registry(ROOT)
         data = nightly_plan.build(env, registry)
     except (NightlyError, nightly_plan.PlanError,

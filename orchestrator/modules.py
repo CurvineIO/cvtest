@@ -10,10 +10,12 @@ import os
 import re
 
 SCHEMA_VERSION = 1
-KINDS = ("suite", "test", "perf")
+KINDS = ("suite", "test", "perf", "chaos")
 MODULE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 SUITE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}:[a-z0-9][a-z0-9._-]{0,63}$")
 PARAM_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+SCENARIO_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+FEATURE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./-]{0,127}$")
 
 
 class ContractError(Exception):
@@ -95,6 +97,33 @@ def load_module(path):
             _require(isinstance(seconds, int) and not isinstance(seconds, bool)
                      and seconds > 0,
                      "%s: suite_budgets[%r] must be a positive integer" % (path, suite))
+    if data["kind"] == "chaos":
+        scenarios = data.get("scenarios")
+        _require(isinstance(scenarios, list) and scenarios,
+                 "%s: a chaos module needs a non-empty scenarios list" % path)
+        for scenario in scenarios:
+            _require(isinstance(scenario, str) and SCENARIO_RE.match(scenario),
+                     "%s: invalid scenario %r" % (path, scenario))
+        _require(len(set(scenarios)) == len(scenarios),
+                 "%s: scenarios must not repeat" % path)
+        budgets = data.get("scenario_budgets", {})
+        _require(isinstance(budgets, dict),
+                 "%s: scenario_budgets must be an object" % path)
+        for scenario, seconds in budgets.items():
+            _require(scenario in scenarios,
+                     "%s: scenario_budgets names unknown scenario %r" % (path, scenario))
+            _require(isinstance(seconds, int) and not isinstance(seconds, bool)
+                     and seconds > 0,
+                     "%s: scenario_budgets[%r] must be a positive integer" % (path, scenario))
+    features = data.get("build_features")
+    if features is not None:
+        _require(isinstance(features, list) and features,
+                 "%s: build_features must be a non-empty list" % path)
+        for feature in features:
+            _require(isinstance(feature, str) and FEATURE_RE.match(feature),
+                     "%s: invalid build feature %r" % (path, feature))
+        _require(len(set(features)) == len(features),
+                 "%s: build_features must not repeat" % path)
     return data
 
 
@@ -153,6 +182,49 @@ def select_suites(registry, names, suites):
             chosen[name] = list(module["suites"])
         _require(chosen[name], "module %r selected no suites" % name)
     return chosen
+
+
+def declared_scenarios(module):
+    return list(module.get("scenarios") or [])
+
+
+def select_scenarios(registry, names, scenarios):
+    """Per-module chaos scenarios to plan, rejecting undeclared ids."""
+    requested = list(dict.fromkeys(scenarios or []))
+    for scenario in requested:
+        qualified = isinstance(scenario, str) and ":" in scenario
+        if qualified:
+            tool, _, local = scenario.partition(":")
+            valid = bool(MODULE_RE.match(tool) and SCENARIO_RE.match(local))
+        else:
+            valid = isinstance(scenario, str) and bool(SCENARIO_RE.match(scenario))
+        _require(valid, "invalid scenario id %r" % scenario)
+    chosen = {}
+    for name in names:
+        module = registry[name]
+        if module["kind"] != "chaos":
+            continue
+        declared = declared_scenarios(module)
+        if requested:
+            wanted = []
+            for scenario in requested:
+                if scenario in declared:
+                    wanted.append(scenario)
+            # Accept both bare names and the fully qualified chaos:<name> form.
+            for item in requested:
+                if item.startswith(name + ":") and item.partition(":")[2] in declared:
+                    local = item.partition(":")[2]
+                    if local not in wanted:
+                        wanted.append(local)
+            chosen[name] = [item for item in declared if item in wanted]
+        else:
+            chosen[name] = declared
+        _require(chosen[name], "module %r selected no scenarios" % name)
+    return chosen
+
+
+def scenario_budget(module, scenario):
+    return module.get("scenario_budgets", {}).get(scenario, module["budget"])
 
 
 def suite_budget(module, suite):

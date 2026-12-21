@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "master-pause-resume",
+  "title": "Master process pause and resume",
+  "description": "Pause the Master process group with SIGSTOP, confirm the stopped state, resume it, and verify the data path recovers without data loss.",
+  "category": "availability",
+  "fault_class": "process_pause",
+  "fault": {
+    "kind": "process",
+    "component": "master",
+    "operation": "pause"
+  },
+  "expect": {
+    "operation_observed": "process_stopped"
+  }
+}

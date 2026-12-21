@@ -1,6 +1,9 @@
+import hashlib
 import json
 import os
 import shutil
+import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -215,6 +218,223 @@ class SplitClusterTest(unittest.TestCase):
         self.assertIn("exec sleep 2147483647", joined)
 
 
+class SplitImageRecoveryTest(unittest.TestCase):
+    def test_chain_ids_match_docker_layerdb_chain_formula(self):
+        first = "sha256:" + "a" * 64
+        second = "sha256:" + "b" * 64
+        chain_ids = split._image_chain_ids([first, second])
+        expected_second = hashlib.sha256(
+            ("sha256:" + "a" * 64 + " " + second).encode()
+        ).hexdigest()
+        self.assertEqual(chain_ids, ["a" * 64, expected_second])
+
+    def _fake_docker_env(self, root):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        fake_bin = tmp / "bin"
+        fake_bin.mkdir()
+        docker = fake_bin / "docker"
+        docker.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "args = sys.argv[1:]\n"
+            "if args[:2] == ['info', '--format'] and len(args) == 3:\n"
+            "    if args[2] == '{{.DockerRootDir}}':\n"
+            "        print(os.environ['FAKE_DOCKER_ROOT'])\n"
+            "        raise SystemExit(0)\n"
+            "    if args[2] == '{{.Driver}}':\n"
+            "        print('overlay2')\n"
+            "        raise SystemExit(0)\n"
+            "if args[:2] == ['image', 'inspect'] and '--format' not in args:\n"
+            "    print('Error response from daemon: layer does not exist')\n"
+            "    raise SystemExit(int(os.environ.get('FAKE_IMAGE_RC', '1')))\n"
+            "if args[:2] == ['ps', '-aq']:\n"
+            "    if os.environ.get('FAKE_CONTAINERS') == '1':\n"
+            "        print('container123')\n"
+            "    raise SystemExit(0)\n"
+            "if args[:3] == ['image', 'ls', '-aq']:\n"
+            "    raise SystemExit(0)\n"
+            "raise SystemExit(3)\n",
+            encoding="utf-8",
+        )
+        docker.chmod(docker.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        env = os.environ.copy()
+        env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+        env["FAKE_DOCKER_ROOT"] = str(root)
+        return env
+
+    def _run_recovery_script(self, env, *args):
+        return subprocess.run(
+            [sys.executable, "-c", split._IMAGE_RECOVERY_SCRIPT] + list(args),
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+
+    def test_recovery_script_quarantines_restores_and_deletes_layers(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        root = tmp / "docker-root"
+        cid = "a" * 64
+        cache_id = "cacheid123"
+        link_name = "LINKABC"
+        layer_dir = root / "image" / "overlay2" / "layerdb" / "sha256" / cid
+        layer_dir.mkdir(parents=True)
+        (layer_dir / "cache-id").write_text(cache_id, encoding="utf-8")
+        cache_dir = root / "overlay2" / cache_id
+        cache_dir.mkdir(parents=True)
+        (cache_dir / "link").write_text(link_name, encoding="utf-8")
+        link_path = root / "overlay2" / "l" / link_name
+        link_path.parent.mkdir(parents=True)
+        link_path.symlink_to("../%s/diff" % cache_id)
+        env = self._fake_docker_env(root)
+        proc = self._run_recovery_script(env, "recover", IMAGE, cid)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        marker = [
+            line for line in proc.stdout.splitlines()
+            if line.startswith("CVTEST_LAYER_QUARANTINE=")
+        ]
+        self.assertEqual(len(marker), 1, proc.stdout)
+        quarantine = marker[0].split("=", 1)[1].strip()
+        self.assertFalse(layer_dir.exists())
+        self.assertFalse(cache_dir.exists())
+        self.assertFalse(link_path.is_symlink())
+        self.assertTrue((Path(quarantine) / "layerdb" / cid).is_dir())
+        self.assertTrue((Path(quarantine) / "cache" / cache_id).is_dir())
+        self.assertTrue((Path(quarantine) / "manifest.json").is_file())
+
+        proc = self._run_recovery_script(env, "restore", quarantine)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertTrue(layer_dir.is_dir())
+        self.assertTrue(cache_dir.is_dir())
+        self.assertTrue(link_path.is_symlink())
+        self.assertFalse(Path(quarantine).exists())
+
+        proc = self._run_recovery_script(env, "recover", IMAGE, cid)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        quarantine = [
+            line for line in proc.stdout.splitlines()
+            if line.startswith("CVTEST_LAYER_QUARANTINE=")
+        ][0].split("=", 1)[1].strip()
+        proc = self._run_recovery_script(env, "delete", quarantine)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertFalse(Path(quarantine).exists())
+
+    def test_recovery_script_refuses_when_server_has_containers(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        root = tmp / "docker-root"
+        cid = "a" * 64
+        layer_dir = root / "image" / "overlay2" / "layerdb" / "sha256" / cid
+        layer_dir.mkdir(parents=True)
+        env = self._fake_docker_env(root)
+        env["FAKE_CONTAINERS"] = "1"
+        proc = self._run_recovery_script(env, "recover", IMAGE, cid)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("refusing layer recovery", proc.stdout)
+        self.assertTrue(layer_dir.is_dir())
+
+    def test_ensure_image_recovers_conflict_and_retries_transfer(self):
+        cfg = split.SplitConfig(
+            server_host="192.0.2.10", client_host="127.0.0.1")
+        cluster = split.SplitCluster(cfg, ROOT)
+        conflict = (
+            "rename /data/data1/docker/image/overlay2/layerdb/tmp/write-set-123 "
+            "/data/data1/docker/image/overlay2/layerdb/sha256/%s: file exists"
+            % ("a" * 64)
+        )
+        quarantine = "/data/data1/docker/cvtest-stale-layers/test"
+        host = mock.Mock(name="server")
+        host.name = "192.0.2.10"
+        host.local = False
+        host.remote = True
+
+        def run(argv, timeout=None, log_path=None, check=False):
+            host.calls.append(list(argv))
+            if argv[:3] == ["docker", "image", "inspect"]:
+                return 1, ""
+            if argv[:2] == ["python3", "-c"] and argv[3] == "recover":
+                return 0, "CVTEST_LAYER_QUARANTINE=" + quarantine
+            if argv[:2] == ["python3", "-c"] and argv[3] == "delete":
+                return 0, "deleted"
+            return 0, ""
+
+        host.run = run
+        host.calls = []
+        host.ssh_argv = lambda argv: ["ssh", "server"] + list(argv)
+        cluster.server = host
+        local_inspect = mock.Mock(returncode=0)
+        with mock.patch(
+            "orchestrator.split.subprocess.run", return_value=local_inspect,
+        ), mock.patch.object(
+            cluster, "_local_image_chain_ids",
+            return_value=["a" * 64, "b" * 64],
+        ), mock.patch.object(
+            cluster, "_transfer_image",
+            side_effect=[(0, 1, conflict), (0, 0, "Loaded image")],
+        ) as transfer:
+            cluster._ensure_image(IMAGE)
+        self.assertEqual(transfer.call_count, 2)
+        recover_calls = [
+            call for call in host.calls
+            if call[:2] == ["python3", "-c"] and call[3] == "recover"
+        ]
+        self.assertEqual(len(recover_calls), 1)
+        self.assertEqual(recover_calls[0][4:], [IMAGE, "a" * 64, "b" * 64])
+        delete_calls = [
+            call for call in host.calls
+            if call[:2] == ["python3", "-c"] and call[3] == "delete"
+        ]
+        self.assertEqual(delete_calls, [
+            ["python3", "-c", split._IMAGE_RECOVERY_SCRIPT, "delete", quarantine]
+        ])
+
+    def test_ensure_image_restores_quarantine_when_retry_fails(self):
+        cfg = split.SplitConfig(
+            server_host="192.0.2.10", client_host="127.0.0.1")
+        cluster = split.SplitCluster(cfg, ROOT)
+        conflict = (
+            "rename /var/lib/docker/image/overlay2/layerdb/tmp/write-set-1 "
+            "/var/lib/docker/image/overlay2/layerdb/sha256/%s: file exists"
+            % ("a" * 64)
+        )
+        quarantine = "/var/lib/docker/cvtest-stale-layers/test"
+        host = mock.Mock(name="server")
+        host.name = "192.0.2.10"
+        host.local = False
+        host.remote = True
+        host.calls = []
+
+        def run(argv, timeout=None, log_path=None, check=False):
+            host.calls.append(list(argv))
+            if argv[:3] == ["docker", "image", "inspect"]:
+                return 1, ""
+            if argv[:2] == ["python3", "-c"] and argv[3] == "recover":
+                return 0, "CVTEST_LAYER_QUARANTINE=" + quarantine
+            if argv[:2] == ["python3", "-c"] and argv[3] == "restore":
+                return 0, "restored"
+            return 0, ""
+
+        host.run = run
+        host.ssh_argv = lambda argv: ["ssh", "server"] + list(argv)
+        cluster.server = host
+        with mock.patch(
+            "orchestrator.split.subprocess.run",
+            return_value=mock.Mock(returncode=0),
+        ), mock.patch.object(
+            cluster, "_local_image_chain_ids", return_value=["a" * 64],
+        ), mock.patch.object(
+            cluster, "_transfer_image",
+            side_effect=[(0, 1, conflict), (0, 1, "load failed again")],
+        ), self.assertRaises(split.SplitError) as caught:
+            cluster._ensure_image(IMAGE)
+        self.assertIn("retry after layer recovery failed", str(caught.exception))
+        restore_calls = [
+            call for call in host.calls
+            if call[:2] == ["python3", "-c"] and call[3] == "restore"
+        ]
+        self.assertEqual(len(restore_calls), 1)
+        self.assertEqual(restore_calls[0][4:], [quarantine])
+
+
 class FakeBackend:
     def __init__(self, hook=None):
         self.hook = hook
@@ -272,6 +492,9 @@ class FakeSplit:
         (roles / "state" / "m1-lane" / "logs" / "master.out").write_text(
             "master out\n", encoding="utf-8")
         return object()
+
+    def start_control(self, handle, port, token_path, timeout=120):
+        self.events.append(("control", port, os.path.basename(token_path)))
 
     def server_down(self, handle, topology):
         self.events.append("down")

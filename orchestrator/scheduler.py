@@ -25,9 +25,9 @@ def waves(plan):
         batch = []
         used = {}
         for job_id in ready:
-            # Performance measurements must never share hosts with another
-            # job, so a perf job always occupies a wave by itself.
-            if kind[job_id] == "perf":
+            # Performance measurements and chaos injections must never share
+            # hosts with another job, so each occupies a wave by itself.
+            if kind[job_id] in ("perf", "chaos"):
                 if batch:
                     continue
                 batch.append(job_id)

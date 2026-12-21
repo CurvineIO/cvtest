@@ -36,7 +36,7 @@ DEPLOY_PHASES = ("preflight", "build", "artifact", "deploy", "readiness", "suite
 DEPLOY_STATUS = {"passed": "PASS", "failed": "FAIL", "skipped": "SKIPPED"}
 SUITE_STATUS = {"passed": "PASS", "failed": "FAIL", "skipped": "SKIPPED"}
 # The overview is per module: every LTP suite, for example, folds into one row.
-MODULE_LABELS = {"ltp": "LTP", "perf": "Performance"}
+MODULE_LABELS = {"ltp": "LTP", "perf": "Performance", "chaos": "Chaos"}
 SAFE_GROUP_RE = re.compile(r"^g-[a-z0-9][a-z0-9._-]{0,60}$")
 NEXTEST_KNOWN_RISK_RE = re.compile(r"^\d+ nextest cases remain in the known-failure baseline$")
 SAFE_ISSUE_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
@@ -66,6 +66,8 @@ PERF_UNITS = {"ops/s": "ops/s"}
 PERF_GATE_MODES = ("report_only", "blocking")
 PERF_STATUS = {"passed": "PASS", "degraded": "DEGRADED", "failed": "FAIL",
                "not_run": "NOT_RECORDED"}
+CHAOS_STATUS = {"passed": "PASS", "failed": "FAIL", "invalid": "INVALID",
+                "blocked": "BLOCKED", "aborted": "ABORTED"}
 # The only headers allowed to carry a unit slash, mirroring the old report.
 PERF_SLASH_HEADERS = {"Speed GiB/s", "Baseline Speed GiB/s"}
 
@@ -558,7 +560,9 @@ def compute_verdict(run, details):
         # A known failure is still a failure: the release decision stays NO-GO
         # even when every failed case is pre-existing in the baseline.
         return "NO-GO", new_total, known_total
-    if status == "passed" and details:
+    raw_chaos = run.get("chaos")
+    has_chaos = bool(raw_chaos) if isinstance(raw_chaos, (dict, list)) else False
+    if status == "passed" and (details or has_chaos):
         return "GO", new_total, known_total
     return "NO-GO", new_total, known_total
 
@@ -650,6 +654,100 @@ def _module_rows(profiles):
     return result
 
 
+def _chaos_blocks(run):
+    raw = run.get("chaos")
+    if isinstance(raw, dict):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return []
+    return [block for block in raw if isinstance(block, dict)]
+
+
+def _chaos_section(blocks):
+    lines = [
+        "### Chaos", "",
+        "> [!NOTE]",
+        "> Gate policy: **report only, non-blocking** in phase 1. Scenario verdicts "
+        "are separate evidence and never change the release decision.",
+        "",
+    ]
+    counts = {}
+    rows = []
+    details = []
+    for block in blocks:
+        scenario = block.get("scenario") if isinstance(block.get("scenario"), str) else ""
+        if not SAFE_TOOL_RE.match(scenario):
+            continue
+        status = block.get("status")
+        if not isinstance(status, str) or status not in CHAOS_STATUS:
+            status = "unknown"
+        counts[status] = counts.get(status, 0) + 1
+        category = block.get("fault_class")
+        category = category if isinstance(category, str) and SAFE_WORD_RE.match(category) else "-"
+        reason = block.get("reason")
+        reason = reason if isinstance(reason, str) and SAFE_WORD_RE.match(reason) else "-"
+        checks = block.get("checks") if isinstance(block.get("checks"), dict) else {}
+        total = _int(checks.get("total"))
+        failed = _int(checks.get("failed"))
+        failed_names = []
+        for name in checks.get("failed_names") or []:
+            if isinstance(name, str) and SAFE_WORD_RE.match(name) and name not in failed_names:
+                failed_names.append(name)
+        hit_tokens = []
+        for token in block.get("fault_hit_evidence") or []:
+            if isinstance(token, str) and re.match(r"^[a-z_]+(=([a-z0-9_.-]{1,48}))?$", token):
+                if token not in hit_tokens:
+                    hit_tokens.append(token)
+        fault_hit = "YES" if block.get("fault_hit") is True and hit_tokens else "NO"
+        cleanup_ok = block.get("cleanup_ok") is True
+        interference = []
+        for item in block.get("interference") or []:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("kind")
+            severity = item.get("severity")
+            if isinstance(kind, str) and SAFE_WORD_RE.match(kind) and severity in ("warning", "critical"):
+                interference.append("%s (%s)" % (kind, severity))
+        rows.append([
+            scenario,
+            category,
+            CHAOS_STATUS.get(status, "UNKNOWN"),
+            reason,
+            fault_hit,
+            "%d/%d" % (failed, total),
+            "PASSED" if cleanup_ok else "FAILED",
+            str(len(interference)) if interference else "none",
+            _duration(block.get("duration_ms")),
+        ])
+        if failed or status != "passed":
+            note = "%s: status **%s**" % (scenario, CHAOS_STATUS.get(status, "UNKNOWN"))
+            if reason != "-":
+                note += ", reason **%s**" % reason
+            if failed_names:
+                note += ", failed checks %s" % ", ".join(failed_names[:8])
+            if not fault_hit and status == "failed":
+                note += ", fault was not confirmed hit"
+            details.append("- " + note)
+    if not rows:
+        return []
+    summary = ["**%d** passed" % counts.get("passed", 0),
+               "**%d** failed" % counts.get("failed", 0)]
+    for key in ("invalid", "blocked", "aborted"):
+        if counts.get(key):
+            summary.append("**%d** %s" % (counts[key], key))
+    lines.append("- Scenarios recorded: **%d** (%s)" % (len(rows), ", ".join(summary)))
+    lines.append("")
+    lines += _table(
+        ["Scenario", "Fault class", "Status", "Reason", "Fault hit", "Failed checks",
+         "Cleanup", "Interference", "Duration"],
+        rows,
+    )
+    if details:
+        lines += ["", "#### Scenario notes", ""] + details
+    lines.append("")
+    return lines
+
+
 def render(run, run_dir, profiles=None, baseline=None):
     date = report_date(run.get("started_at"))
     if not date:
@@ -668,6 +766,7 @@ def render(run, run_dir, profiles=None, baseline=None):
     attribution = attribution if isinstance(attribution, dict) else {}
     perf = run.get("performance")
     perf = perf if isinstance(perf, dict) else None
+    chaos_blocks = _chaos_blocks(run)
     perf_blocking = bool(perf) and perf.get("gate_mode") == "blocking"
     perf_failed, perf_degraded, perf_ungraded = _perf_verdicts(perf, baseline) if perf else (0, 0, 0)
     groups = _failure_groups(run)
@@ -883,6 +982,19 @@ def render(run, run_dir, profiles=None, baseline=None):
             else "Report only; the numbers never block a release",
             perf_actual,
             not (perf_blocking and perf_failed)))
+    if chaos_blocks:
+        passed_blocks = sum(1 for block in chaos_blocks if block.get("status") == "passed")
+        failed_blocks = sum(1 for block in chaos_blocks if block.get("status") == "failed")
+        other_blocks = len(chaos_blocks) - passed_blocks - failed_blocks
+        chaos_actual = "%d scenarios; %d passed, %d failed" % (
+            len(chaos_blocks), passed_blocks, failed_blocks)
+        if other_blocks:
+            chaos_actual += ", %d not completed" % other_blocks
+        quality_rows.append(_gate_row(
+            "Chaos",
+            "Report only; scenario verdicts never block a release",
+            chaos_actual,
+            True))
 
     if profiles and go:
         conclusion = ("All **%d** %s passed with no failures."
@@ -1028,6 +1140,11 @@ def render(run, run_dir, profiles=None, baseline=None):
             rows,
         )
         lines.append("")
+
+    if chaos_blocks:
+        lines += _chaos_section(chaos_blocks)
+        if lines and lines[-1]:
+            lines.append("")
 
     if perf:
         lines += _performance_section(perf, baseline)

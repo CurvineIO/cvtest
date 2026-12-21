@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "worker-kill-restart",
+  "title": "Worker process kill and restart",
+  "description": "Kill the Worker process group with SIGKILL, restart it through cvdeploy, and verify reads and new writes recover without data loss.",
+  "category": "availability",
+  "fault_class": "process_kill",
+  "fault": {
+    "kind": "process",
+    "component": "worker",
+    "operation": "kill",
+    "signal": "SIGKILL",
+    "restart": true
+  },
+  "expect": {
+    "operation_observed": "process_dead"
+  }
+}

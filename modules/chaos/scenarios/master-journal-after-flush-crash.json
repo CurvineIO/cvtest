@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "master-journal-after-flush-crash",
+  "title": "Master crash after journal flush",
+  "description": "Crash the Master after the journal flush boundary, restart it, and verify the flushed mutation is recovered and baseline data survives.",
+  "category": "metadata",
+  "fault_class": "crash_consistency",
+  "fault": {
+    "kind": "failpoint",
+    "component": "master",
+    "endpoint": "master_web",
+    "rule_id": "chaos-master-journal-after-flush-crash",
+    "point": "master.journal.after_flush",
+    "trigger": {
+      "after": 0,
+      "max_hits": 1,
+      "probability": 1.0
+    },
+    "action": {
+      "type": "crash"
+    }
+  },
+  "expect": {
+    "trigger": "crash",
+    "target_state": "present",
+    "restart": "master"
+  }
+}

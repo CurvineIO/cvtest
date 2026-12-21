@@ -13,9 +13,11 @@ modules (nextest, curvine-ci) run without a cluster.
 * one failing job does not stop the rest, and `lane.json` records every job.
 """
 
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
@@ -54,6 +56,14 @@ def exit_code(lane_doc):
 
 def _safe(value):
     return SAFE_RE.sub("-", value).strip("-")
+
+
+def _chaos_instance_id(safe_id):
+    value = "p2-chaos-%s" % safe_id
+    if len(value) <= 32:
+        return value
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:8]
+    return "%s-%s" % (value[:23], digest)
 
 
 def _dirty(repo):
@@ -129,8 +139,10 @@ class Executor:
             raise ExecutorError("repo directory does not exist: %s" % self.repo)
         commit = self.plan["revision"]["commit"]
         build = self.jobs["build"]
+        self.build_features = list(build.get("features") or [])
         self.build_key = artifact.cache_key(
-            commit, self._image(build), build.get("targets") or [])
+            commit, self._image(build), build.get("targets") or [],
+            self.build_features)
         self.cache_dir = artifact.cache_path(self.root, self.build_key)
         self.dirty = _dirty(self.repo)
         os.makedirs(self.root, exist_ok=True)
@@ -176,12 +188,16 @@ class Executor:
             self.log("[cvtest] build: cached artifact provenance mismatch, rebuilding")
         image = self._image(job)
         targets = sorted(job.get("targets") or [])
+        features = sorted(job.get("features") or [])
         # The build runs as root on a user-owned checkout, so git must be told
         # the tree is safe or build-version records commit=unknown.
         command = ("git config --global --add safe.directory /workspace"
                    " && make build")
-        if targets:
-            command += " ARGS='%s'" % " ".join("-p %s" % target for target in targets)
+        if targets or features:
+            args = ["-p %s" % target for target in targets]
+            if features:
+                args.append("-f %s" % ",".join(features))
+            command += " ARGS='%s'" % " ".join(args)
         log_path = os.path.join(self._job_dir(job), "work", "build.log")
         os.makedirs(os.path.dirname(log_path), exist_ok=True)
         spec = self._spec(
@@ -207,13 +223,16 @@ class Executor:
         if not os.path.isdir(src):
             raise ExecutorError("build produced no %s" % src)
         artifact.publish(src, self.cache_dir)
-        artifact.write_meta(self.cache_dir, {
+        meta = {
             "schema_version": artifact.SCHEMA_VERSION,
             "commit": self.plan["revision"]["commit"],
             "image": image,
             "targets": targets,
             "dirty": self.dirty,
-        })
+        }
+        if features:
+            meta["features"] = features
+        artifact.write_meta(self.cache_dir, meta)
         self.cache_hit = True
         self._record("build", "completed", cached=False)
         self.log("[cvtest] build: published %s" % self.cache_dir)
@@ -227,6 +246,8 @@ class Executor:
             return self._run_curvine_ci(job)
         if job["module"] == "perf":
             return self._run_perf(job)
+        if job["module"] == "chaos":
+            return self._run_chaos(job)
         if job["module"] not in ("ltp", "xfstests"):
             # Fail loudly instead of feeding a module id to cvtest's LTP
             # runner, which would surface as a confusing container error.
@@ -365,6 +386,17 @@ class Executor:
                 "split topology is required for deploy job %s" % job["id"])
         return self._run_perf_split(job)
 
+    def _run_chaos(self, job):
+        # chaos injects into its own exclusive split cluster and writes a
+        # separate chaos evidence block; it never rebuilds and never shares a
+        # wave with another job.
+        if not self.cache_hit:
+            raise ExecutorError("no cached build artifact; the build job did not complete")
+        if self.split is None:
+            raise ExecutorError(
+                "split topology is required for deploy job %s" % job["id"])
+        return self._run_chaos_split(job)
+
     # -- split-host jobs ------------------------------------------------
 
     def _split_env(self):
@@ -437,6 +469,12 @@ class Executor:
                     "HOST_GID": str(os.getgid()),
                 }
                 env.update(self._split_env())
+                if (job["id"].startswith("xfstests:")
+                        and os.environ.get("CVTEST_XFSTESTS_CONFIG")):
+                    env["XFSTESTS_CONFIG"] = os.environ["CVTEST_XFSTESTS_CONFIG"]
+                if (job["id"].startswith("ltp:")
+                        and os.environ.get("CVTEST_LTP_CASES")):
+                    env["CVTEST_LTP_CASES"] = os.environ["CVTEST_LTP_CASES"]
                 spec = self._spec(
                     image=self._image(job),
                     command=["bash", "/lane/main_lane_container.sh"],
@@ -583,12 +621,163 @@ class Executor:
         finally:
             self.split.release_ports(base)
 
+    def _write_chaos_manifest(self, job, path, ports, base, safe_id):
+        from lanes import profile_manifest
+        try:
+            data = profile_manifest.build(
+                self.repo, self._image(job), _chaos_instance_id(safe_id),
+                "/curvine-fuse", ports=ports)
+        except SystemExit as exc:
+            raise ExecutorError("cannot build chaos manifest: %s" % exc)
+        data.setdefault("build", {})["dirty"] = self.dirty
+        # token_file and control_port are cvtest control metadata. cvdeploy's
+        # config patch writes only enabled/auth_token_env into Curvine TOML.
+        data["fault_injection"] = {
+            "enabled": True,
+            "auth_token_env": "CURVINE_FAULT_TOKEN",
+            "token_file": "/runs/work/chaos-token",
+            "control_port": int(base) + 5,
+        }
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2)
+            handle.write("\n")
+        os.replace(tmp, path)
+
+    def _write_chaos_token(self, path):
+        if os.path.exists(path):
+            os.unlink(path)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, (secrets.token_hex(32) + "\n").encode("ascii"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.chmod(path, 0o600)
+
+    def _run_chaos_split(self, job):
+        job_dir = self._job_dir(job)
+        work = os.path.join(job_dir, "work")
+        os.makedirs(work, exist_ok=True)
+        safe_id = _safe(job["id"])
+        shutil.rmtree(os.path.join(job_dir, safe_id), ignore_errors=True)
+        shutil.rmtree(os.path.join(job_dir, "build-failure"), ignore_errors=True)
+        token_path = os.path.join(work, "chaos-token")
+        token_deleted = False
+        budget = int(job["budget"])
+        params = job.get("params") or {}
+        scenario = job["id"].split(":", 1)[1]
+        ports, base = self.split.allocate_ports()
+        try:
+            roles, client_dist = self._prepare_split_dirs(job_dir)
+            self._write_chaos_token(token_path)
+            self._write_chaos_manifest(
+                job, os.path.join(work, "chaos-manifest.json"), ports, base, safe_id)
+            topology = self.split.config.topology("client")
+            limits = self._limits()
+            started = time.time()
+            try:
+                server = self.split.server_up(
+                    self._name(job), job_dir, self._image(job), limits,
+                    "/runs/work/chaos-manifest.json", topology,
+                    timeout=self._server_timeout(budget))
+            except split_mod.SplitError as exc:
+                self.log("[cvtest] split: server deploy failed for %s: %s"
+                         % (job["id"], exc))
+                self._write_split_server_failure(job, job_dir, safe_id, str(exc))
+                return
+            try:
+                try:
+                    starter = getattr(self.split, "start_control", None)
+                    if starter is None:
+                        raise split_mod.SplitError(
+                            "split backend cannot start the chaos control helper")
+                    starter(server, base + 5, token_path,
+                            timeout=min(120, self._server_timeout(budget)))
+                except split_mod.SplitError as exc:
+                    raise ExecutorError(
+                        "chaos control helper failed to start: %s" % exc)
+                elapsed = int(time.time() - started)
+                remaining = max(90, budget - elapsed)
+                env = {
+                    "RUNS_DIR": "/runs",
+                    "RUN_ID": safe_id,
+                    "EXPECTED_COMMIT": self.plan["revision"]["commit"],
+                    "EXPECTED_VERSION": self.version,
+                    "CHAOS_MANIFEST": "/runs/work/chaos-manifest.json",
+                    "CHAOS_SCENARIO": scenario,
+                    "CHAOS_SCENARIO_ID": job["id"],
+                    "CHAOS_SCENARIO_TIMEOUT": str(max(remaining - 45, 60)),
+                    "CHAOS_CONTROL_HOST": topology["master_host"],
+                    "CHAOS_CONTROL_PORT": str(base + 5),
+                    "CHAOS_MASTER_WEB_PORT": str(ports["web"]),
+                    "CHAOS_WORKER_WEB_PORT": str(ports["web"] + 1),
+                    "CHAOS_TOKEN_FILE": "/runs/work/chaos-token",
+                    "CHAOS_SCENARIO_SEED": (os.environ.get("CVTEST_CHAOS_SEED")
+                                            or params.get("seed") or "20261221"),
+                    "IMAGE": self._image(job),
+                    "PYTHONUNBUFFERED": "1",
+                    "HOST_UID": str(os.getuid()),
+                    "HOST_GID": str(os.getgid()),
+                }
+                env.update(self._split_env())
+                spec = self._spec(
+                    image=self._image(job),
+                    command=["bash", "/lane/chaos_container.sh"],
+                    mounts=[
+                        (self.repo, "/workspace", False),
+                        (self.cvtest, "/cvtest", True),
+                        (self.lanes, "/lane", True),
+                        (job_dir, "/runs", False),
+                        (client_dist, "/workspace/build/dist", False),
+                        (os.path.join(roles, "client", "state"),
+                         "/var/lib/curvine-cvtest", False),
+                    ],
+                    env=env,
+                    privileged=True,
+                    fuse=True,
+                    timeout=remaining,
+                    name=self._name(job),
+                    **limits,
+                )
+                result = self.backend.run(
+                    spec, log_path=os.path.join(work, "job.log"))
+            finally:
+                try:
+                    self.split.server_down(server, topology)
+                except Exception as exc:
+                    self.log("[cvtest] split: server teardown failed for %s: %s"
+                             % (job["id"], exc))
+                try:
+                    if os.path.exists(token_path):
+                        os.unlink(token_path)
+                    token_deleted = True
+                except OSError as exc:
+                    self.log("[cvtest] chaos: cannot remove token file: %s" % exc)
+            self._merge_split_server_evidence(job_dir, safe_id)
+            if self._run_json(job_dir, safe_id) is not None:
+                return
+            detail = "exited %s" % result.exit
+            if result.timed_out:
+                detail = "timed out"
+            if result.oom:
+                detail += "; container was OOMKilled"
+            raise ExecutorError("container %s without run.json" % detail)
+        finally:
+            if not token_deleted:
+                try:
+                    if os.path.exists(token_path):
+                        os.unlink(token_path)
+                except OSError:
+                    pass
+            self.split.release_ports(base)
+
     def _copy_split_server_logs(self, job_dir, run_dir):
         roles = os.path.join(job_dir, "roles", "server")
         if not os.path.isdir(roles):
             return []
         files = []
-        for name in ("deploy.log", "teardown.log"):
+        for name in ("deploy.log", "teardown.log", "chaos-control.log", "chaos-events.jsonl"):
             path = os.path.join(roles, name)
             if os.path.isfile(path):
                 files.append((path, name))

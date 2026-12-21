@@ -68,7 +68,7 @@ def validate(data):
         data,
         "manifest",
         ["schema_version", "instance", "artifact", "ports", "dirs", "fuse", "timeouts"],
-        ["env", "build"],
+        ["env", "build", "fault_injection"],
     )
     if errors:
         return errors
@@ -224,6 +224,37 @@ def validate(data):
             if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
                 errors.append("timeouts.%s must be an integer in %d..%d" % (key, low, high))
 
+    fault = data.get("fault_injection")
+    if fault is not None:
+        errors += _check_keys(
+            fault, "fault_injection", ["enabled", "auth_token_env"],
+            ["token_file", "control_port"],
+        )
+        if isinstance(fault, dict):
+            if not isinstance(fault.get("enabled"), bool):
+                errors.append("fault_injection.enabled must be a boolean")
+            token_env = fault.get("auth_token_env")
+            if not isinstance(token_env, str) or not re.match(
+                    r"^[A-Za-z_][A-Za-z0-9_]{0,63}$", token_env or ""):
+                errors.append(
+                    "fault_injection.auth_token_env must be an environment variable name"
+                )
+            token_file = fault.get("token_file")
+            if fault.get("enabled") is True:
+                if not isinstance(token_file, str) or not token_file.startswith("/runs/") \
+                        or not _is_abs_path(token_file):
+                    errors.append(
+                        "fault_injection.token_file must be an absolute path under /runs"
+                    )
+            elif token_file is not None:
+                if not isinstance(token_file, str) or not token_file.startswith("/runs/") \
+                        or not _is_abs_path(token_file):
+                    errors.append(
+                        "fault_injection.token_file must be an absolute path under /runs"
+                    )
+            if fault.get("control_port") is not None:
+                _check_port(fault, "fault_injection", "control_port", errors)
+
     env = data.get("env")
     if env is not None:
         errors += _check_keys(env, "env", [], ["RUST_LOG", "RUST_BACKTRACE", "TZ"])
@@ -255,6 +286,13 @@ def derive_ports(data):
     values = list(derived.values())
     if len(set(values)) != len(values):
         errors.append("derived ports conflict: %s" % derived)
+    fault = data.get("fault_injection") or {}
+    control_port = fault.get("control_port") if isinstance(fault, dict) else None
+    if control_port is not None:
+        if control_port in values:
+            errors.append(
+                "fault_injection.control_port=%d conflicts with service ports" % control_port
+            )
     return derived, errors
 
 

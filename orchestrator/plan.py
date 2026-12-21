@@ -19,7 +19,7 @@ JOB_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,63}$")
 # cvdeploy records the image in run.json and only accepts a digest, so a tag
 # here would fail deep inside the first container.
 IMAGE_RE = re.compile(r"^(sha256:[0-9a-f]{64}|[^\s@]+@sha256:[0-9a-f]{64})$")
-KINDS = ("build", "suite", "test", "perf")
+KINDS = ("build", "suite", "test", "perf", "chaos")
 # Docker --memory/--cpus spellings, kept narrow so a typo fails in the plan
 # instead of at `docker run`.
 MEMORY_RE = re.compile(r"^[0-9]+[bkmg]?$")
@@ -27,12 +27,17 @@ CPUS_RE = re.compile(r"^[0-9]+(\.[0-9]+)?$")
 
 
 def build_plan(registry, modules, suites=None, commit="", repo="",
-               image=None, concurrency=2, resources=None):
+               image=None, concurrency=2, resources=None, scenarios=None):
     """Plan one lane: a shared build job, then each selected module's jobs."""
     names = registry_mod.select(registry, modules)
     chosen = registry_mod.select_suites(registry, names, suites)
+    chosen_scenarios = registry_mod.select_scenarios(registry, names, scenarios)
     targets = sorted({target for name in names for target in registry[name]["build"]})
-    jobs = [{
+    features = sorted({
+        feature for name in names
+        for feature in (registry[name].get("build_features") or [])
+    })
+    build_job = {
         "id": "build",
         "kind": "build",
         "module": None,
@@ -42,7 +47,10 @@ def build_plan(registry, modules, suites=None, commit="", repo="",
         "max_parallel": 1,
         "image": image,
         "targets": targets,
-    }]
+    }
+    if features:
+        build_job["features"] = features
+    jobs = [build_job]
     for name in names:
         module = registry[name]
         job_image = module.get("image") or image
@@ -64,6 +72,21 @@ def build_plan(registry, modules, suites=None, commit="", repo="",
                 if job_params:
                     job["params"] = job_params
                 jobs.append(job)
+        elif module["kind"] == "chaos":
+            for scenario in chosen_scenarios[name]:
+                params = dict(job_params)
+                params["scenario"] = scenario
+                jobs.append({
+                    "id": "%s:%s" % (name, scenario),
+                    "kind": "chaos",
+                    "module": name,
+                    "deploy": module["deploy"],
+                    "depends_on": ["build"],
+                    "budget": registry_mod.scenario_budget(module, scenario),
+                    "max_parallel": module["max_parallel"],
+                    "image": job_image,
+                    "params": params,
+                })
         else:
             job = {
                 "id": name,
@@ -220,6 +243,14 @@ def validate(data, registry=None):
                     isinstance(targets, list) and targets
                     and all(isinstance(item, str) and item for item in targets)):
                 bad("%s.targets must be a non-empty list of strings" % label)
+            features = job.get("features")
+            if features is not None and not (
+                    isinstance(features, list) and features
+                    and all(isinstance(item, str)
+                            and registry_mod.FEATURE_RE.match(item)
+                            for item in features)):
+                bad("%s.features must be a non-empty list of valid feature names"
+                    % label)
         else:
             if not (isinstance(module, str) and module):
                 bad("%s.module must be a non-empty string" % label)
@@ -235,6 +266,15 @@ def validate(data, registry=None):
                 if registry is not None and isinstance(module, str) and module in registry:
                     if job_id not in registry_mod.declared_suites(registry[module]):
                         bad("%s is not declared by module %r" % (label, module))
+            elif kind == "chaos":
+                prefix = str(module) + ":"
+                scenario = job_id[len(prefix):] if (
+                    isinstance(job_id, str) and job_id.startswith(prefix)) else ""
+                if not scenario or not registry_mod.SCENARIO_RE.match(scenario):
+                    bad("%s: a chaos job id must look like 'tool:scenario'" % label)
+                elif registry is not None and isinstance(module, str) and module in registry:
+                    if scenario not in registry_mod.declared_scenarios(registry[module]):
+                        bad("%s is not a declared scenario of module %r" % (label, module))
         if not isinstance(job.get("deploy"), bool):
             bad("%s.deploy must be a boolean" % label)
         if not _positive_int(job.get("budget")):

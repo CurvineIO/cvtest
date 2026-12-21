@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "master-kill-restart",
+  "title": "Master process kill and restart",
+  "description": "Kill the Master process group with SIGKILL, restart it through cvdeploy, and verify the data path recovers without losing baseline files.",
+  "category": "availability",
+  "fault_class": "process_kill",
+  "fault": {
+    "kind": "process",
+    "component": "master",
+    "operation": "kill",
+    "signal": "SIGKILL",
+    "restart": true
+  },
+  "expect": {
+    "operation_observed": "process_dead"
+  }
+}

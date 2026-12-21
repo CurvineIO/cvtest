@@ -4,7 +4,15 @@
   "description": "Input contract for cvtest deploy. Written by a human or CI and validated by cvtest before any host state is touched.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "instance", "artifact", "ports", "dirs", "fuse", "timeouts"],
+  "required": [
+    "schema_version",
+    "instance",
+    "artifact",
+    "ports",
+    "dirs",
+    "fuse",
+    "timeouts"
+  ],
   "properties": {
     "schema_version": {
       "const": 1,
@@ -13,7 +21,13 @@
     "instance": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "work_dir", "mount_path", "worker_count", "reset_policy"],
+      "required": [
+        "id",
+        "work_dir",
+        "mount_path",
+        "worker_count",
+        "reset_policy"
+      ],
       "properties": {
         "id": {
           "type": "string",
@@ -35,7 +49,11 @@
           "description": "P1 supports exactly one worker. Multi-worker port/worker_data derivation is a P2 schema change."
         },
         "reset_policy": {
-          "enum": ["reuse", "restart", "clean"],
+          "enum": [
+            "reuse",
+            "restart",
+            "clean"
+          ],
           "description": "reuse: only rebuild missing processes; restart: stop and start; clean: remove work_dir before deploy. P1 applies this per run; suite-level override is P2."
         }
       }
@@ -43,10 +61,18 @@
     "artifact": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["source", "version", "arch"],
+      "required": [
+        "source",
+        "version",
+        "arch"
+      ],
       "properties": {
         "source": {
-          "enum": ["release_url", "file", "build_dir"],
+          "enum": [
+            "release_url",
+            "file",
+            "build_dir"
+          ],
           "description": "release_url: download from GitHub Releases (or a mirror) and cache under <state_root>/artifacts/<version>/<sha256>/. file: use a local tarball. build_dir: use an existing build/dist produced by build.sh; nothing is downloaded, extracted or copied."
         },
         "version": {
@@ -74,35 +100,99 @@
       },
       "allOf": [
         {
-          "if": { "properties": { "source": { "const": "release_url" } }, "required": ["source"] },
-          "then": {
-            "required": ["url", "sha256"],
-            "not": { "required": ["path"] },
+          "if": {
             "properties": {
-              "version": { "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" }
+              "source": {
+                "const": "release_url"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          },
+          "then": {
+            "required": [
+              "url",
+              "sha256"
+            ],
+            "not": {
+              "required": [
+                "path"
+              ]
+            },
+            "properties": {
+              "version": {
+                "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+              }
             }
           }
         },
         {
-          "if": { "properties": { "source": { "const": "file" } }, "required": ["source"] },
-          "then": {
-            "required": ["path", "sha256"],
-            "not": { "required": ["url"] },
+          "if": {
             "properties": {
-              "version": { "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" }
+              "source": {
+                "const": "file"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          },
+          "then": {
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "not": {
+              "required": [
+                "url"
+              ]
+            },
+            "properties": {
+              "version": {
+                "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+              }
             }
           }
         },
         {
-          "if": { "properties": { "source": { "const": "build_dir" } }, "required": ["source"] },
+          "if": {
+            "properties": {
+              "source": {
+                "const": "build_dir"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          },
           "then": {
-            "required": ["path"],
-            "not": { "anyOf": [{ "required": ["url"] }, { "required": ["sha256"] }] },
+            "required": [
+              "path"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "url"
+                  ]
+                },
+                {
+                  "required": [
+                    "sha256"
+                  ]
+                }
+              ]
+            },
             "properties": {
               "version": {
                 "anyOf": [
-                  { "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
-                  { "pattern": "^[a-z0-9][a-z0-9._-]*-[0-9a-f]{7,40}$" }
+                  {
+                    "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+                  },
+                  {
+                    "pattern": "^[a-z0-9][a-z0-9._-]*-[0-9a-f]{7,40}$"
+                  }
                 ]
               }
             }
@@ -113,7 +203,12 @@
     "build": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["commit", "image", "toolchain", "dirty"],
+      "required": [
+        "commit",
+        "image",
+        "toolchain",
+        "dirty"
+      ],
       "description": "Provenance for source=build_dir. Forbidden for release_url/file.",
       "properties": {
         "commit": {
@@ -140,7 +235,11 @@
     "ports": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["master_rpc", "worker_rpc", "web"],
+      "required": [
+        "master_rpc",
+        "worker_rpc",
+        "web"
+      ],
       "description": "All ports must be distinct after derivation and free on the host. Port 0 (auto-assign) is not allowed in P1.",
       "properties": {
         "master_rpc": {
@@ -166,7 +265,12 @@
     "dirs": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["meta", "journal", "worker_data", "logs"],
+      "required": [
+        "meta",
+        "journal",
+        "worker_data",
+        "logs"
+      ],
       "description": "Every directory must be inside instance.work_dir.",
       "properties": {
         "meta": {
@@ -181,7 +285,9 @@
           "type": "array",
           "minItems": 1,
           "maxItems": 1,
-          "items": { "$ref": "#/$defs/absPath" },
+          "items": {
+            "$ref": "#/$defs/absPath"
+          },
           "description": "worker.data_dir entries without the storage-type prefix; deploy writes them back as [DISK]<path>."
         },
         "logs": {
@@ -193,7 +299,9 @@
     "fuse": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled"],
+      "required": [
+        "enabled"
+      ],
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -214,7 +322,11 @@
     "timeouts": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["startup", "readiness", "teardown"],
+      "required": [
+        "startup",
+        "readiness",
+        "teardown"
+      ],
       "properties": {
         "startup": {
           "type": "integer",
@@ -244,26 +356,134 @@
       "additionalProperties": false,
       "description": "Whitelisted environment variables for service processes. Arbitrary pass-through is not allowed.",
       "properties": {
-        "RUST_LOG": { "type": "string" },
-        "RUST_BACKTRACE": { "enum": ["0", "1", "full"] },
-        "TZ": { "type": "string" }
+        "RUST_LOG": {
+          "type": "string"
+        },
+        "RUST_BACKTRACE": {
+          "enum": [
+            "0",
+            "1",
+            "full"
+          ]
+        },
+        "TZ": {
+          "type": "string"
+        }
+      }
+    },
+    "fault_injection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "auth_token_env"
+      ],
+      "description": "Optional runtime fault-injection control plane for chaos jobs. Secrets never appear in manifests; the token is read from token_file at process start.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable the Curvine fault HTTP control plane."
+        },
+        "auth_token_env": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+          "description": "Environment variable and Curvine config key that names the bearer token environment variable."
+        },
+        "token_file": {
+          "type": "string",
+          "pattern": "^/runs/",
+          "description": "Absolute in-container path to a 0600 bearer token file."
+        },
+        "control_port": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Port bound by the chaos control helper; must not conflict with service ports."
+        }
       }
     }
   },
   "allOf": [
     {
       "if": {
-        "properties": { "artifact": { "properties": { "source": { "const": "build_dir" } }, "required": ["source"] } },
-        "required": ["artifact"]
+        "properties": {
+          "artifact": {
+            "properties": {
+              "source": {
+                "const": "build_dir"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          }
+        },
+        "required": [
+          "artifact"
+        ]
       },
-      "then": { "required": ["build"] }
+      "then": {
+        "required": [
+          "build"
+        ]
+      }
     },
     {
       "if": {
-        "properties": { "artifact": { "properties": { "source": { "enum": ["release_url", "file"] } }, "required": ["source"] } },
-        "required": ["artifact"]
+        "properties": {
+          "artifact": {
+            "properties": {
+              "source": {
+                "enum": [
+                  "release_url",
+                  "file"
+                ]
+              }
+            },
+            "required": [
+              "source"
+            ]
+          }
+        },
+        "required": [
+          "artifact"
+        ]
       },
-      "then": { "not": { "required": ["build"] } }
+      "then": {
+        "not": {
+          "required": [
+            "build"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "fault_injection": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          }
+        },
+        "required": [
+          "fault_injection"
+        ]
+      },
+      "then": {
+        "properties": {
+          "fault_injection": {
+            "required": [
+              "token_file"
+            ]
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -271,7 +491,9 @@
       "type": "string",
       "pattern": "^/",
       "minLength": 2,
-      "not": { "pattern": "(^|/)\\.\\.(/|$)" }
+      "not": {
+        "pattern": "(^|/)\\.\\.(/|$)"
+      }
     }
   }
 }

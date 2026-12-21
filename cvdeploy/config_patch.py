@@ -3,7 +3,7 @@
 import os
 import re
 
-from .contract import PATCH_KEYS
+from .contract import FAULT_PATCH_KEYS, PATCH_KEYS
 
 
 class PatchError(Exception):
@@ -93,6 +93,26 @@ def _replace_array(lines, section, key, literal, errors):
     errors.append((key, "key not found in [%s]" % section))
 
 
+def _set_section_scalar(lines, section, key, literal, errors):
+    span = _section_range(lines, section)
+    if span is None:
+        if lines and lines[-1].strip():
+            lines.append("\n")
+        lines.append("[%s]\n" % section)
+        lines.append("%s = %s\n" % (key, literal))
+        return
+    start, end = span
+    pattern = re.compile(r"^\s*" + re.escape(key) + r"\s*=")
+    for index in range(start + 1, end):
+        if pattern.match(lines[index]):
+            lines[index] = "%s = %s\n" % (key, literal)
+            return
+    insert_at = end
+    while insert_at - 1 > start and not lines[insert_at - 1].strip():
+        insert_at -= 1
+    lines.insert(insert_at, "%s = %s\n" % (key, literal))
+
+
 def _master_host(topology):
     if not isinstance(topology, dict) or not topology.get("master_host"):
         raise ValueError("split topology with master_host is required to patch config")
@@ -127,7 +147,17 @@ def _verify(conf_path, manifest, ports, topology):
             'master_addrs = [{hostname = %s, port = %d}]'
             % (_quote(master_host), ports["master_rpc"]),
         ),
+        ("client.short_circuit", "short_circuit = false"),
     ]
+    fault = manifest.get("fault_injection") or {}
+    if isinstance(fault, dict) and fault.get("enabled") is True:
+        checks += [
+            ("fault_injection.enabled", "enabled = true"),
+            (
+                "fault_injection.auth_token_env",
+                "auth_token_env = %s" % _quote(fault["auth_token_env"]),
+            ),
+        ]
     for key, needle in checks:
         if needle not in text:
             raise PatchError(key, "verification failed after write")
@@ -191,6 +221,23 @@ def patch(conf_path, manifest, ports, topology):
         '[{hostname = %s, port = %d}]' % (_quote(master_host), ports["master_rpc"]),
         errors,
     )
+    # The client and server roles run in separate containers, so an apparent
+    # hostname match with the worker does not mean the worker data dir is
+    # reachable from FUSE.
+    _set_scalar(lines, "client", "short_circuit", "false", errors)
+
+    fault = manifest.get("fault_injection") or {}
+    fault_enabled = isinstance(fault, dict) and fault.get("enabled") is True
+    if fault_enabled:
+        token_env = fault.get("auth_token_env")
+        if not isinstance(token_env, str) or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", token_env):
+            raise PatchError("fault_injection.auth_token_env",
+                             "auth_token_env is missing or invalid")
+        _set_section_scalar(lines, "fault_injection", "enabled", "true", errors)
+        _set_section_scalar(
+            lines, "fault_injection", "auth_token_env",
+            _quote(token_env), errors,
+        )
 
     if errors:
         key, message = errors[0]
@@ -206,4 +253,4 @@ def patch(conf_path, manifest, ports, topology):
     os.replace(tmp, conf_path)
 
     _verify(conf_path, manifest, ports, topology)
-    return list(PATCH_KEYS)
+    return list(PATCH_KEYS) + (list(FAULT_PATCH_KEYS) if fault_enabled else [])
