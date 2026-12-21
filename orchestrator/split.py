@@ -11,14 +11,20 @@ all-role fallback, so a missing split environment is a configuration error.
 """
 
 import dataclasses
+import hashlib
+import http.client
+import json
 import os
 import re
 import shlex
 import socket
+import stat
 import subprocess
 import threading
+import time
 
 SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 _RESERVED_LOCK = threading.Lock()
 _RESERVED_PORTS = set()
@@ -42,13 +48,205 @@ class SplitError(Exception):
     pass
 
 
+_IMAGE_RECOVERY_SCRIPT = r'''
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+SAFE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def docker(*args):
+    proc = subprocess.run(
+        ["docker"] + list(args),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    return proc.returncode, proc.stdout.strip()
+
+
+def fail(message):
+    print(message)
+    sys.exit(2)
+
+
+def chain_ids(diff_ids):
+    parent = ""
+    out = []
+    for raw in diff_ids:
+        if not isinstance(raw, str) or not raw.startswith("sha256:"):
+            fail("invalid image layer id")
+        if not parent:
+            cid = raw.split(":", 1)[1]
+        else:
+            cid = hashlib.sha256(
+                ("sha256:" + parent + " " + raw).encode()).hexdigest()
+        if not HEX64.match(cid):
+            fail("invalid chain id")
+        out.append(cid)
+        parent = cid
+    return out
+
+
+def docker_root():
+    rc, out = docker("info", "--format", "{{.DockerRootDir}}")
+    if (rc != 0 or not out.startswith("/")
+            or ".." in out.split("/")
+            or not re.match(r"^/[A-Za-z0-9._/-]+$", out)):
+        fail("cannot determine docker root: %s" % out)
+    rc, driver = docker("info", "--format", "{{.Driver}}")
+    if rc != 0 or driver != "overlay2":
+        fail("unsupported docker storage driver: %s" % driver)
+    return out.rstrip("/")
+
+
+def validate_quarantine(root, path):
+    prefix = root + "/cvtest-stale-layers/"
+    if not path.startswith(prefix) or ".." in path.split("/"):
+        fail("invalid quarantine path")
+
+
+def referenced_chain_ids():
+    rc, out = docker("image", "ls", "-aq", "--no-trunc")
+    if rc != 0:
+        fail("cannot list server images: %s" % out)
+    used = set()
+    for image_id in [line.strip() for line in out.splitlines() if line.strip()]:
+        rc, layers = docker(
+            "image", "inspect", "--format", "{{json .RootFS.Layers}}", image_id)
+        if rc != 0:
+            fail("cannot inspect server image %s: %s" % (image_id, layers))
+        try:
+            diff_ids = json.loads(layers)
+        except ValueError:
+            fail("invalid inspect output for server image %s" % image_id)
+        used.update(chain_ids(diff_ids))
+    return used
+
+
+def recover(image, requested):
+    if not requested or any(not HEX64.match(cid) for cid in requested):
+        fail("invalid recovery layer list")
+    rc, _ = docker("image", "inspect", image)
+    if rc == 0:
+        print("image already present")
+        return 0
+    rc, out = docker("ps", "-aq", "--no-trunc")
+    if rc != 0:
+        fail("cannot list server containers: %s" % out)
+    if out:
+        fail("refusing layer recovery: server host has containers")
+    used = referenced_chain_ids()
+    conflicts = [cid for cid in requested if cid in used]
+    if conflicts:
+        fail("refusing layer recovery: layers are referenced by server images: %s"
+             % ", ".join(conflicts[:4]))
+    root = docker_root()
+    layer_root = root + "/image/overlay2/layerdb/sha256"
+    cache_root = root + "/overlay2"
+    link_root = cache_root + "/l"
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-%d" % os.getpid()
+    quarantine = root + "/cvtest-stale-layers/" + stamp
+    os.makedirs(quarantine, exist_ok=True)
+    moves = []
+    try:
+        for cid in requested:
+            layer_dir = os.path.join(layer_root, cid)
+            if not os.path.isdir(layer_dir):
+                continue
+            cache_id = ""
+            link_name = ""
+            cache_file = os.path.join(layer_dir, "cache-id")
+            if os.path.isfile(cache_file):
+                cache_id = open(cache_file).read().strip()
+            cache_dir = os.path.join(cache_root, cache_id)
+            if cache_id and SAFE.match(cache_id) and os.path.isdir(cache_dir):
+                link_file = os.path.join(cache_dir, "link")
+                if os.path.isfile(link_file):
+                    link_name = open(link_file).read().strip()
+            target = os.path.join(quarantine, "layerdb", cid)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            os.rename(layer_dir, target)
+            moves.append([layer_dir, target])
+            if cache_id and SAFE.match(cache_id) and os.path.isdir(cache_dir):
+                dst = os.path.join(quarantine, "cache", cache_id)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                os.rename(cache_dir, dst)
+                moves.append([cache_dir, dst])
+                if link_name and SAFE.match(link_name):
+                    link_path = os.path.join(link_root, link_name)
+                    if os.path.islink(link_path):
+                        link_dst = os.path.join(quarantine, "links", link_name)
+                        os.makedirs(os.path.dirname(link_dst), exist_ok=True)
+                        os.rename(link_path, link_dst)
+                        moves.append([link_path, link_dst])
+        if not moves:
+            shutil.rmtree(quarantine, ignore_errors=True)
+            fail("no conflicting layerdb entries found")
+        with open(os.path.join(quarantine, "manifest.json"), "w") as handle:
+            json.dump(moves, handle)
+        print("CVTEST_LAYER_QUARANTINE=" + quarantine)
+        return 0
+    except Exception as exc:
+        for src, dst in reversed(moves):
+            try:
+                os.makedirs(os.path.dirname(src), exist_ok=True)
+                if os.path.lexists(dst) and not os.path.lexists(src):
+                    os.rename(dst, src)
+            except Exception:
+                pass
+        shutil.rmtree(quarantine, ignore_errors=True)
+        fail("layer recovery failed: %s" % exc)
+
+
+def restore(path):
+    root = docker_root()
+    validate_quarantine(root, path)
+    manifest = os.path.join(path, "manifest.json")
+    if not os.path.isfile(manifest):
+        fail("quarantine manifest is missing")
+    moves = json.load(open(manifest))
+    for src, dst in reversed(moves):
+        if os.path.lexists(dst) and not os.path.lexists(src):
+            os.makedirs(os.path.dirname(src), exist_ok=True)
+            os.rename(dst, src)
+    shutil.rmtree(path, ignore_errors=True)
+    print("restored")
+    return 0
+
+
+def delete(path):
+    root = docker_root()
+    validate_quarantine(root, path)
+    shutil.rmtree(path, ignore_errors=True)
+    print("deleted")
+    return 0
+
+
+mode = sys.argv[1] if len(sys.argv) > 1 else ""
+if mode == "recover":
+    sys.exit(recover(sys.argv[2], sys.argv[3:]))
+elif mode == "restore" and len(sys.argv) == 3:
+    sys.exit(restore(sys.argv[2]))
+elif mode == "delete" and len(sys.argv) == 3:
+    sys.exit(delete(sys.argv[2]))
+else:
+    fail("usage error")
+'''
+
+
 _EVIDENCE_SCRIPT = (
     "import glob, os, shutil, sys\n"
     "job, out = sys.argv[1], sys.argv[2]\n"
     "shutil.rmtree(out, ignore_errors=True)\n"
     "os.makedirs(out)\n"
     "roles = os.path.join(job, 'roles', 'server')\n"
-    "for name in ('deploy.log', 'teardown.log'):\n"
+    "for name in ('deploy.log', 'teardown.log', 'chaos-control.log', 'chaos-events.jsonl'):\n"
     "    path = os.path.join(roles, name)\n"
     "    if os.path.isfile(path):\n"
     "        shutil.copy2(path, os.path.join(out, name))\n"
@@ -80,6 +278,24 @@ def _tail(text, limit=800):
 
 def _safe_name(value):
     return SAFE_RE.sub("-", str(value)).strip("-") or "job"
+
+
+def _image_chain_ids(diff_ids):
+    chain_ids = []
+    parent = ""
+    for raw in diff_ids:
+        if not isinstance(raw, str) or not raw.startswith("sha256:"):
+            raise ValueError("invalid image layer id: %r" % (raw,))
+        if not parent:
+            cid = raw.split(":", 1)[1]
+        else:
+            cid = hashlib.sha256(
+                ("sha256:" + parent + " " + raw).encode()).hexdigest()
+        if not HEX64_RE.match(cid):
+            raise ValueError("invalid chain id for layer %r" % (raw,))
+        chain_ids.append(cid)
+        parent = cid
+    return chain_ids
 
 
 def _local_addresses():
@@ -421,6 +637,33 @@ class SplitCluster:
                 "image %s is missing on control host and server host %s"
                 % (image, self.server.name))
         self.log("[cvtest] split: transferring %s to %s" % (image, self.server.name))
+        save_rc, load_rc, output = self._transfer_image(image)
+        if load_rc == 0 and save_rc == 0:
+            return
+        detail = (
+            "image transfer to %s failed (save=%s load=%s): %s"
+            % (self.server.name, save_rc, load_rc, _tail(output)))
+        if not self._is_layer_conflict(load_rc, output):
+            raise SplitError(detail)
+        self.log(
+            "[cvtest] split: recovering stale layer metadata on %s"
+            % self.server.name)
+        quarantine = self._recover_image_conflict(image)
+        if quarantine == "":
+            return
+        self.log(
+            "[cvtest] split: retrying image transfer to %s"
+            % self.server.name)
+        save_rc, load_rc, output = self._transfer_image(image)
+        if load_rc == 0 and save_rc == 0:
+            self._delete_quarantine(quarantine)
+            return
+        restore_note = self._restore_quarantine(quarantine)
+        raise SplitError(
+            "%s; retry after layer recovery failed (save=%s load=%s): %s%s"
+            % (detail, save_rc, load_rc, _tail(output), restore_note))
+
+    def _transfer_image(self, image):
         save = subprocess.Popen(
             ["docker", "save", image],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -447,11 +690,77 @@ class SplitCluster:
                 except subprocess.TimeoutExpired:
                     save.kill()
                     save.wait()
-        save_rc = save.returncode
-        if load.returncode != 0 or save_rc != 0:
+        return save.returncode, load.returncode, output or ""
+
+    @staticmethod
+    def _is_layer_conflict(load_rc, output):
+        if load_rc == 0:
+            return False
+        text = output or ""
+        return ("layerdb/tmp/" in text
+                and "layerdb/sha256/" in text
+                and "file exists" in text)
+
+    def _local_image_chain_ids(self, image):
+        proc = subprocess.run(
+            ["docker", "image", "inspect",
+             "--format", "{{json .RootFS.Layers}}", image],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        if proc.returncode != 0:
             raise SplitError(
-                "image transfer to %s failed (save=%s load=%s): %s"
-                % (self.server.name, save_rc, load.returncode, _tail(output)))
+                "cannot inspect local image %s: %s"
+                % (image, _tail(proc.stderr)))
+        try:
+            diff_ids = json.loads(proc.stdout.strip() or "[]")
+        except ValueError as exc:
+            raise SplitError(
+                "invalid local image inspect output for %s: %s"
+                % (image, exc))
+        if not isinstance(diff_ids, list) or not diff_ids:
+            raise SplitError("local image %s has no layers" % image)
+        try:
+            return _image_chain_ids(diff_ids)
+        except ValueError as exc:
+            raise SplitError(
+                "invalid layer metadata for local image %s: %s"
+                % (image, exc))
+
+    def _recover_image_conflict(self, image):
+        chain_ids = self._local_image_chain_ids(image)
+        argv = [
+            "python3", "-c", _IMAGE_RECOVERY_SCRIPT, "recover", image,
+        ] + chain_ids
+        rc, output = self.server.run(argv, timeout=300)
+        if rc != 0:
+            raise SplitError(
+                "cannot recover stale image layers on %s: %s"
+                % (self.server.name, _tail(output)))
+        for line in output.splitlines():
+            if line.startswith("CVTEST_LAYER_QUARANTINE="):
+                return line.split("=", 1)[1].strip()
+        if "image already present" in output:
+            return ""
+        raise SplitError(
+            "layer recovery on %s returned no quarantine path: %s"
+            % (self.server.name, _tail(output)))
+
+    def _delete_quarantine(self, path):
+        rc, output = self.server.run(
+            ["python3", "-c", _IMAGE_RECOVERY_SCRIPT, "delete", path],
+            timeout=300)
+        if rc != 0:
+            self.log(
+                "[cvtest] split: could not remove stale layer quarantine %s: %s"
+                % (path, _tail(output)))
+
+    def _restore_quarantine(self, path):
+        rc, output = self.server.run(
+            ["python3", "-c", _IMAGE_RECOVERY_SCRIPT, "restore", path],
+            timeout=300)
+        if rc == 0:
+            return ""
+        return ("; restore of %s failed: %s" % (path, _tail(output)))
 
     def _local_ports_free(self, ports):
         host = self.config.server_host
@@ -482,16 +791,17 @@ class SplitCluster:
             % (self.server.name, rc, _tail(output)))
 
     def allocate_ports(self):
-        """Reserve a 5-port block on the server host for one job.
+        """Reserve a 6-port block on the server host for one job.
 
         Layout matches the lifecycle contract: master_rpc=base, journal_rpc=
-        base+1, master_web=base+2, worker_web=base+3, worker_rpc=base+4.
+        base+1, master_web=base+2, worker_web=base+3, worker_rpc=base+4,
+        chaos control=base+5.
         """
         start = self.config.port_base
         with _RESERVED_LOCK:
             for step in range(200):
                 base = start + step * 10
-                if base + 4 > 65535:
+                if base + 5 > 65535:
                     break
                 key = (self.config.server_host, base)
                 if key in _RESERVED_PORTS:
@@ -501,7 +811,7 @@ class SplitCluster:
                     "worker_rpc": base + 4,
                     "web": base + 2,
                 }
-                candidate = [base, base + 1, base + 2, base + 3, base + 4]
+                candidate = [base, base + 1, base + 2, base + 3, base + 4, base + 5]
                 if self._ports_free(candidate):
                     _RESERVED_PORTS.add(key)
                     return ports, base
@@ -653,6 +963,84 @@ class SplitCluster:
             timeout=30,
         )
         return rc == 0 and output.strip() == "true"
+
+    def start_control(self, handle, port, token_path, timeout=120):
+        """Start the authenticated chaos control helper inside the server container."""
+        if not isinstance(port, int) or not 1024 <= port <= 65535:
+            raise SplitError("invalid chaos control port: %r" % (port,))
+        try:
+            info = os.lstat(token_path)
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+                raise SplitError("chaos token path is not a regular file")
+            if stat.S_IMODE(info.st_mode) & 0o077:
+                raise SplitError("chaos token file permissions are too broad")
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(token_path, flags)
+            try:
+                opened = os.fstat(fd)
+                if not stat.S_ISREG(opened.st_mode):
+                    raise SplitError("chaos token path is not a regular file")
+                if stat.S_IMODE(opened.st_mode) & 0o077:
+                    raise SplitError("chaos token file permissions are too broad")
+                raw = os.read(fd, 513)
+            finally:
+                os.close(fd)
+            token = raw.decode("utf-8").strip()
+        except SplitError:
+            raise
+        except (OSError, ValueError) as exc:
+            raise SplitError("cannot read chaos token file: %s" % exc)
+        if not token or len(token) > 512 or any(ch.isspace() for ch in token):
+            raise SplitError("chaos token file is empty or malformed")
+        argv = [
+            "docker", "exec", "-d", handle.container,
+            "env", "PYTHONPATH=/cvtest", "PYTHONDONTWRITEBYTECODE=1", "PYTHONUNBUFFERED=1",
+            "python3", "-m", "tools.chaos.control",
+            "--manifest", handle.manifest,
+            "--port", str(port),
+            "--log", "/runs/roles/server/chaos-control.log",
+        ] + self.config.cli_args("server")
+        log_path = os.path.join(handle.job_dir, "work", "chaos-control-start.log")
+        rc, output = self.server.run(argv, timeout=60, log_path=log_path)
+        if rc != 0:
+            raise SplitError(
+                "could not start chaos control helper on %s: %s"
+                % (self.server.name, _tail(output)))
+        host = "127.0.0.1" if self.server.local else self.config.server_host
+        deadline = time.time() + timeout
+        last_error = "not probed"
+        while time.time() < deadline:
+            conn = None
+            try:
+                conn = http.client.HTTPConnection(host, port, timeout=2)
+                conn.request("GET", "/health", headers={"Authorization": "Bearer " + token})
+                response = conn.getresponse()
+                body = response.read(4096)
+                if response.status == 200:
+                    data = json.loads(body.decode("utf-8"))
+                    if isinstance(data, dict) and data.get("ok") is True:
+                        return
+                last_error = "HTTP %s" % response.status
+            except Exception as exc:  # noqa: BLE001 - retries until helper is ready
+                last_error = str(exc)
+            finally:
+                if conn is not None:
+                    conn.close()
+            time.sleep(0.5)
+        detail = ""
+        try:
+            rc, output = self.server.run(
+                ["docker", "exec", handle.container, "tail", "-n", "80",
+                 "/runs/roles/server/chaos-control.log"],
+                timeout=30,
+            )
+            if rc == 0 and output.strip():
+                detail = ": " + _tail(output)
+        except Exception:
+            pass
+        raise SplitError(
+            "chaos control helper was not ready on %s:%d within %ss (%s)%s"
+            % (host, port, timeout, last_error, detail))
 
     def server_down(self, handle, topology):
         if handle.stopped:

@@ -56,6 +56,11 @@ def _dir_label(run_dir):
 
 
 def profile_name(run, run_dir):
+    chaos = run.get("chaos")
+    if isinstance(chaos, dict):
+        scenario = chaos.get("scenario")
+        if isinstance(scenario, str) and report.SAFE_TOOL_RE.match(scenario):
+            return "chaos:%s" % scenario
     suites = [item for item in run.get("suites") or [] if isinstance(item, dict)]
     for entry in suites:
         suite = entry.get("suite")
@@ -149,6 +154,15 @@ def _merge_performance(runs):
     return merged
 
 
+def _merge_chaos(runs):
+    blocks = []
+    for _, run in runs:
+        block = run.get("chaos")
+        if isinstance(block, dict):
+            blocks.append(block)
+    return blocks or None
+
+
 def _merge_failure_groups(runs):
     """One entry per group id; cases and the first non-empty field win."""
     merged = []
@@ -234,6 +248,9 @@ def merge(runs):
     performance = _merge_performance(runs)
     if performance is not None:
         merged["performance"] = performance
+    chaos = _merge_chaos(runs)
+    if chaos is not None:
+        merged["chaos"] = chaos
     groups = _merge_failure_groups(runs)
     if groups:
         merged["failure_groups"] = groups

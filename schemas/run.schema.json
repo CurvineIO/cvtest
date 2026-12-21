@@ -4,57 +4,148 @@
   "description": "One manifest-level aggregation per deploy+suite+build run. v2 adds build provenance and status=build_failed; v3 adds status=known_failures, local build images, the lane block, per-suite failure classification, the real_failed and report_errors counts, the optional performance block, and the optional root-cause evidence (failure_groups, suites[].failed_cases, counts.source_failed, risks). Readers must continue to accept v1 and v2.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "run_id", "started_at", "finished_at", "status", "host", "deploy", "suites", "failure_attribution", "cleanup", "artifacts"],
+  "required": [
+    "schema_version",
+    "run_id",
+    "started_at",
+    "finished_at",
+    "status",
+    "host",
+    "deploy",
+    "suites",
+    "failure_attribution",
+    "cleanup",
+    "artifacts"
+  ],
   "properties": {
-    "schema_version": { "enum": [1, 2, 3] },
+    "schema_version": {
+      "enum": [
+        1,
+        2,
+        3
+      ]
+    },
     "run_id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9._-]{1,64}$"
     },
-    "started_at": { "type": "string", "format": "date-time" },
-    "finished_at": { "type": "string", "format": "date-time" },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "type": "string",
+      "format": "date-time"
+    },
     "status": {
-      "enum": ["passed", "known_failures", "failed", "deploy_failed", "build_failed", "aborted"],
+      "enum": [
+        "passed",
+        "known_failures",
+        "failed",
+        "deploy_failed",
+        "build_failed",
+        "aborted"
+      ],
       "description": "passed: every suite passed; known_failures: only baseline-listed test failures (lane exits 0); failed: at least one failure outside the baseline, or the test harness itself failed; deploy_failed: cluster never became usable; build_failed: build produced no usable dist, so deploy/suites were not attempted; aborted: cancelled before completion."
     },
     "lane": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "host_run_id"],
+      "required": [
+        "name",
+        "host_run_id"
+      ],
       "description": "Private container-lane identity; never copied into the public report.",
       "properties": {
-        "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
-        "host_run_id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
-        "workflow_run_id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" }
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "host_run_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "workflow_run_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        }
       }
     },
     "host": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["os", "kernel", "arch", "user", "cvtest_version"],
+      "required": [
+        "os",
+        "kernel",
+        "arch",
+        "user",
+        "cvtest_version"
+      ],
       "properties": {
-        "os": { "type": "string" },
-        "kernel": { "type": "string" },
-        "arch": { "type": "string" },
-        "user": { "type": "string" },
-        "cvtest_version": { "type": "string" },
-        "hostname": { "type": "string" }
+        "os": {
+          "type": "string"
+        },
+        "kernel": {
+          "type": "string"
+        },
+        "arch": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        },
+        "cvtest_version": {
+          "type": "string"
+        },
+        "hostname": {
+          "type": "string"
+        }
       }
     },
     "build": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["commit", "image", "toolchain", "package_version"],
+      "required": [
+        "commit",
+        "image",
+        "toolchain",
+        "package_version"
+      ],
       "description": "Build provenance copied from the manifest; required when status=build_failed.",
       "properties": {
-        "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-        "image": { "type": "string", "pattern": "^(?:[^@\\s]+@sha256:[0-9a-f]{64}|sha256:[0-9a-f]{64})$" },
-        "image_kind": { "enum": ["digest", "local"] },
-        "toolchain": { "type": "string", "minLength": 1 },
-        "package_version": { "type": "string", "minLength": 1 },
-        "started_at": { "type": "string", "format": "date-time" },
-        "finished_at": { "type": "string", "format": "date-time" },
-        "exit_code": { "type": "integer" }
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^(?:[^@\\s]+@sha256:[0-9a-f]{64}|sha256:[0-9a-f]{64})$"
+        },
+        "image_kind": {
+          "enum": [
+            "digest",
+            "local"
+          ]
+        },
+        "toolchain": {
+          "type": "string",
+          "minLength": 1
+        },
+        "package_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "exit_code": {
+          "type": "integer"
+        }
       }
     },
     "deploy": {
@@ -62,12 +153,38 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "status", "duration_ms"],
+        "required": [
+          "name",
+          "status",
+          "duration_ms"
+        ],
         "properties": {
-          "name": { "enum": ["preflight", "artifact", "deploy", "readiness", "teardown"] },
-          "status": { "enum": ["passed", "failed", "skipped"] },
-          "duration_ms": { "type": "integer", "minimum": 0 },
-          "reason": { "type": ["string", "null"] }
+          "name": {
+            "enum": [
+              "preflight",
+              "artifact",
+              "deploy",
+              "readiness",
+              "teardown"
+            ]
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "skipped"
+            ]
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       }
     },
@@ -76,22 +193,64 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["tool", "suite", "status", "json_path", "log_path", "counts", "success_rate", "duration_ms"],
+        "required": [
+          "tool",
+          "suite",
+          "status",
+          "json_path",
+          "log_path",
+          "counts",
+          "success_rate",
+          "duration_ms"
+        ],
         "properties": {
-          "tool": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$" },
-          "suite": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,31}:[a-z0-9][a-z0-9._-]{0,63}$" },
-          "status": { "enum": ["passed", "failed", "skipped"] },
-          "json_path": { "$ref": "#/$defs/relPath" },
-          "log_path": { "$ref": "#/$defs/relPath" },
+          "tool": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
+          },
+          "suite": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,31}:[a-z0-9][a-z0-9._-]{0,63}$"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "skipped"
+            ]
+          },
+          "json_path": {
+            "$ref": "#/$defs/relPath"
+          },
+          "log_path": {
+            "$ref": "#/$defs/relPath"
+          },
           "counts": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["total", "passed", "failed", "skipped"],
+            "required": [
+              "total",
+              "passed",
+              "failed",
+              "skipped"
+            ],
             "properties": {
-              "total": { "type": "integer", "minimum": 0 },
-              "passed": { "type": "integer", "minimum": 0 },
-              "failed": { "type": "integer", "minimum": 0 },
-              "skipped": { "type": "integer", "minimum": 0 },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "passed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "skipped": {
+                "type": "integer",
+                "minimum": 0
+              },
               "real_failed": {
                 "type": "integer",
                 "minimum": 0,
@@ -116,27 +275,62 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["case"],
+              "required": [
+                "case"
+              ],
               "properties": {
-                "case": { "$ref": "#/$defs/caseName" },
-                "suite": { "type": "string", "maxLength": 64 },
-                "status": { "type": "string", "pattern": "^[A-Z][A-Za-z_]{1,15}$" },
-                "error": { "type": "string", "maxLength": 200 },
-                "group": { "$ref": "#/$defs/groupId" }
+                "case": {
+                  "$ref": "#/$defs/caseName"
+                },
+                "suite": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "status": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Za-z_]{1,15}$"
+                },
+                "error": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "group": {
+                  "$ref": "#/$defs/groupId"
+                }
               }
             }
           },
-          "success_rate": { "type": "number", "minimum": 0, "maximum": 1 },
-          "duration_ms": { "type": "integer", "minimum": 0 },
+          "success_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
           "classification": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["known", "new", "stale"],
+            "required": [
+              "known",
+              "new",
+              "stale"
+            ],
             "description": "Failure classification against the known-failure baseline (v3).",
             "properties": {
-              "known": { "type": "integer", "minimum": 0 },
-              "new": { "type": "integer", "minimum": 0 },
-              "stale": { "type": "integer", "minimum": 0 }
+              "known": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "new": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "stale": {
+                "type": "integer",
+                "minimum": 0
+              }
             }
           }
         }
@@ -144,7 +338,10 @@
     },
     "suites_expected": {
       "type": "array",
-      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,31}:[a-z0-9][a-z0-9._-]{0,63}$" },
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,31}:[a-z0-9][a-z0-9._-]{0,63}$"
+      },
       "description": "Optional: the suite ids the lane was asked to run. Lets the report show how many suites are still outstanding when a run is cut short."
     },
     "failure_groups": {
@@ -154,20 +351,57 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "properties": {
-          "id": { "$ref": "#/$defs/groupId" },
-          "class": { "enum": ["pre_existing_failure", "harness_failure", "unknown_failure", "product_failure"] },
-          "layer": { "enum": ["build", "product", "config", "environment", "harness"] },
-          "confidence": { "enum": ["low", "medium", "high"] },
-          "hypothesis": { "type": "string", "maxLength": 400 },
-          "recommendation": { "type": "string", "maxLength": 400 },
+          "id": {
+            "$ref": "#/$defs/groupId"
+          },
+          "class": {
+            "enum": [
+              "pre_existing_failure",
+              "harness_failure",
+              "unknown_failure",
+              "product_failure"
+            ]
+          },
+          "layer": {
+            "enum": [
+              "build",
+              "product",
+              "config",
+              "environment",
+              "harness"
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "hypothesis": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "recommendation": {
+            "type": "string",
+            "maxLength": 400
+          },
           "issue": {
             "type": "string",
             "pattern": "^[A-Za-z0-9._-]{1,32}$",
             "description": "Plain-text issue reference such as 1701. A URL is rejected here so the report chain never has to strip one."
           },
-          "cases": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/caseName" } }
+          "cases": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/$defs/caseName"
+            }
+          }
         }
       }
     },
@@ -175,17 +409,37 @@
       "type": "array",
       "maxItems": 8,
       "description": "Optional concrete risk sentences for the Follow-up section. Free text sanitized again by the report chain.",
-      "items": { "type": "string", "maxLength": 160 }
+      "items": {
+        "type": "string",
+        "maxLength": 160
+      }
     },
     "failure_attribution": {
       "oneOf": [
-        { "type": "null" },
+        {
+          "type": "null"
+        },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["phase", "reason", "message"],
+          "required": [
+            "phase",
+            "reason",
+            "message"
+          ],
           "properties": {
-            "phase": { "enum": ["preflight", "build", "artifact", "deploy", "readiness", "suite", "tests", "teardown"] },
+            "phase": {
+              "enum": [
+                "preflight",
+                "build",
+                "artifact",
+                "deploy",
+                "readiness",
+                "suite",
+                "tests",
+                "teardown"
+              ]
+            },
             "reason": {
               "enum": [
                 "host_unsupported",
@@ -214,10 +468,22 @@
                 "test_harness_failed",
                 "stop_timeout",
                 "umount_failed",
-                "cleanup_incomplete"
+                "cleanup_incomplete",
+                "fault_not_reached",
+                "oracle_safety_violation",
+                "oracle_liveness_timeout",
+                "recovery_failed",
+                "environment_unsupported",
+                "external_interference",
+                "harness_error",
+                "cleanup_failed",
+                "scenario_aborted"
               ]
             },
-            "message": { "type": "string", "minLength": 1 }
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         }
       ]
@@ -225,29 +491,61 @@
     "cleanup": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["processes_left", "mounts_left", "state_removed", "verified_at"],
+      "required": [
+        "processes_left",
+        "mounts_left",
+        "state_removed",
+        "verified_at"
+      ],
       "properties": {
-        "processes_left": { "type": "integer", "minimum": 0 },
-        "mounts_left": { "type": "integer", "minimum": 0 },
-        "state_removed": { "type": "boolean" },
-        "verified_at": { "type": "string", "format": "date-time" }
+        "processes_left": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mounts_left": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state_removed": {
+          "type": "boolean"
+        },
+        "verified_at": {
+          "type": "string",
+          "format": "date-time"
+        }
       },
       "description": "P1 acceptance reads this block directly: processes_left and mounts_left must be 0 after down/clean."
     },
     "artifacts": {
       "type": "array",
-      "items": { "$ref": "#/$defs/relPath" },
+      "items": {
+        "$ref": "#/$defs/relPath"
+      },
       "description": "Evidence paths relative to the run directory so a run can be moved or archived."
     },
     "performance": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "metadata", "fio"],
+      "required": [
+        "status",
+        "metadata",
+        "fio"
+      ],
       "description": "Optional benchmark evidence (v3 extension). Only this run's measurements belong here; baseline values, deltas and row verdicts are computed by the report chain from config/full-chain-perf-baseline.json.",
       "properties": {
-        "status": { "enum": ["passed", "degraded", "failed", "not_run"] },
+        "status": {
+          "enum": [
+            "passed",
+            "degraded",
+            "failed",
+            "not_run"
+          ]
+        },
         "gate_mode": {
-          "enum": ["report_only", "blocking"],
+          "enum": [
+            "report_only",
+            "blocking"
+          ],
           "default": "report_only",
           "description": "report_only keeps performance out of the release decision; blocking makes a failed row NO-GO."
         },
@@ -256,11 +554,38 @@
           "additionalProperties": false,
           "description": "Conditions needed to judge comparability with the baseline. No host names, paths or addresses.",
           "properties": {
-            "threads": { "type": ["integer", "null"] },
-            "small_file_count": { "type": ["integer", "null"] },
-            "duration_seconds": { "type": ["integer", "null"] },
-            "mount": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
-            "fs_type": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9_-]{0,31}$" }
+            "threads": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "small_file_count": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "duration_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "mount": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+            },
+            "fs_type": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+            }
           }
         },
         "metadata": {
@@ -268,18 +593,70 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["item"],
+            "required": [
+              "item"
+            ],
             "properties": {
-              "item": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9 .-]{1,63}$" },
-              "value": { "type": ["number", "null"] },
-              "value_unit": { "enum": ["ops/s", null] },
-              "avg_cost_ms": { "type": ["number", "null"] },
-              "p50_ms": { "type": ["number", "null"] },
-              "p95_ms": { "type": ["number", "null"] },
-              "p99_ms": { "type": ["number", "null"] },
-              "max_ms": { "type": ["number", "null"] },
-              "samples": { "type": ["integer", "null"], "minimum": 0 },
-              "errors": { "type": ["integer", "null"], "minimum": 0 }
+              "item": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Za-z0-9 .-]{1,63}$"
+              },
+              "value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "value_unit": {
+                "enum": [
+                  "ops/s",
+                  null
+                ]
+              },
+              "avg_cost_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "p50_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "p95_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "p99_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "max_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "samples": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "errors": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
             }
           }
         },
@@ -288,18 +665,70 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["item"],
+            "required": [
+              "item"
+            ],
             "properties": {
-              "item": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9 .-]{1,63}$" },
-              "speed_gib_s": { "type": ["number", "null"] },
-              "iops": { "type": ["number", "null"] },
-              "avg_cost_ms": { "type": ["number", "null"] },
-              "p50_ms": { "type": ["number", "null"] },
-              "p95_ms": { "type": ["number", "null"] },
-              "p99_ms": { "type": ["number", "null"] },
-              "max_ms": { "type": ["number", "null"] },
-              "samples": { "type": ["integer", "null"], "minimum": 0 },
-              "errors": { "type": ["integer", "null"], "minimum": 0 }
+              "item": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Za-z0-9 .-]{1,63}$"
+              },
+              "speed_gib_s": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "iops": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "avg_cost_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "p50_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "p95_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "p99_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "max_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "samples": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "errors": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
             }
           }
         },
@@ -307,8 +736,148 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "metadata_json": { "$ref": "#/$defs/relPath" },
-            "fio_json": { "$ref": "#/$defs/relPath" }
+            "metadata_json": {
+              "$ref": "#/$defs/relPath"
+            },
+            "fio_json": {
+              "$ref": "#/$defs/relPath"
+            }
+          }
+        }
+      }
+    },
+    "chaos": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gate_mode",
+        "scenario",
+        "status",
+        "seed",
+        "duration_ms",
+        "checks",
+        "fault_hit",
+        "fault_hit_evidence",
+        "cleanup_ok",
+        "interference"
+      ],
+      "properties": {
+        "gate_mode": {
+          "enum": [
+            "report_only"
+          ]
+        },
+        "scenario": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+        },
+        "fault_class": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "invalid",
+            "blocked",
+            "aborted"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "fault_not_reached",
+            "oracle_safety_violation",
+            "oracle_liveness_timeout",
+            "recovery_failed",
+            "environment_unsupported",
+            "external_interference",
+            "harness_error",
+            "cleanup_failed",
+            "scenario_aborted"
+          ]
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "total",
+            "failed",
+            "failed_names"
+          ],
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed_names": {
+              "type": "array",
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{1,63}$"
+              }
+            }
+          }
+        },
+        "fault_hit": {
+          "type": "boolean"
+        },
+        "fault_hit_evidence": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "cleanup_ok": {
+          "type": "boolean"
+        },
+        "interference": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "severity"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+              },
+              "severity": {
+                "enum": [
+                  "warning",
+                  "critical"
+                ]
+              }
+            }
           }
         }
       }
@@ -317,28 +886,73 @@
   "allOf": [
     {
       "if": {
-        "properties": { "status": { "enum": ["deploy_failed", "build_failed", "aborted"] } },
-        "required": ["status"]
+        "properties": {
+          "status": {
+            "enum": [
+              "deploy_failed",
+              "build_failed",
+              "aborted"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
       },
-      "then": { "properties": { "failure_attribution": { "type": "object" } } }
+      "then": {
+        "properties": {
+          "failure_attribution": {
+            "type": "object"
+          }
+        }
+      }
     },
     {
       "if": {
-        "properties": { "status": { "const": "build_failed" } },
-        "required": ["status"]
+        "properties": {
+          "status": {
+            "const": "build_failed"
+          }
+        },
+        "required": [
+          "status"
+        ]
       },
-      "then": { "required": ["build"] }
+      "then": {
+        "required": [
+          "build"
+        ]
+      }
     },
     {
       "if": {
-        "properties": { "build": { "properties": { "image": { "pattern": "^sha256:" } }, "required": ["image"] } },
-        "required": ["build"]
+        "properties": {
+          "build": {
+            "properties": {
+              "image": {
+                "pattern": "^sha256:"
+              }
+            },
+            "required": [
+              "image"
+            ]
+          }
+        },
+        "required": [
+          "build"
+        ]
       },
       "then": {
         "properties": {
           "build": {
-            "required": ["image_kind"],
-            "properties": { "image_kind": { "const": "local" } }
+            "required": [
+              "image_kind"
+            ],
+            "properties": {
+              "image_kind": {
+                "const": "local"
+              }
+            }
           }
         }
       }
@@ -349,7 +963,9 @@
       "type": "string",
       "minLength": 1,
       "pattern": "^(?!/)",
-      "not": { "pattern": "(^|/)\\.\\.(/|$)" }
+      "not": {
+        "pattern": "(^|/)\\.\\.(/|$)"
+      }
     },
     "caseName": {
       "type": "string",

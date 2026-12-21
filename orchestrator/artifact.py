@@ -21,9 +21,15 @@ import subprocess
 SCHEMA_VERSION = 1
 
 
-def cache_key(commit, image, targets):
-    """Stable key for the build inputs; target order does not matter."""
+def cache_key(commit, image, targets, features=()):
+    """Stable key for the build inputs; order does not matter.
+
+    Empty features keep the exact legacy payload so existing caches remain hits.
+    """
     payload = "\n".join((str(commit), str(image), ",".join(sorted(targets))))
+    feature_list = sorted(str(feature) for feature in (features or ()))
+    if feature_list:
+        payload += "\n" + ",".join(feature_list)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

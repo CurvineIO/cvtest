@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "module": "chaos",
+  "kind": "chaos",
+  "runner": "chaos",
+  "deploy": true,
+  "build": [
+    "core",
+    "fuse"
+  ],
+  "build_features": [
+    "curvine-server/fault-injection"
+  ],
+  "scenarios": [
+    "master-rpc-error",
+    "master-rpc-delay",
+    "master-journal-crash",
+    "master-journal-after-flush-crash",
+    "master-kill-restart",
+    "master-pause-resume",
+    "worker-kill-restart",
+    "worker-fill-cleanup",
+    "fuse-kill-restart"
+  ],
+  "scenario_budgets": {
+    "master-rpc-error": 360,
+    "master-rpc-delay": 360,
+    "master-journal-crash": 480,
+    "master-journal-after-flush-crash": 480,
+    "master-kill-restart": 420,
+    "master-pause-resume": 360,
+    "worker-kill-restart": 420,
+    "worker-fill-cleanup": 360,
+    "fuse-kill-restart": 300
+  },
+  "budget": 480,
+  "max_parallel": 1
+}

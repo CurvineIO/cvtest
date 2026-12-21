@@ -109,6 +109,9 @@ class FakeSplit:
         self.events.append(("up", name))
         return object()
 
+    def start_control(self, handle, port, token_path, timeout=120):
+        self.events.append(("control", port, os.path.basename(token_path)))
+
     def server_down(self, handle, topology):
         self.events.append("down")
 
@@ -489,6 +492,31 @@ class ExecutorTest(unittest.TestCase):
         self.assertTrue(spec.fuse)
         jobs = {job["name"]: job for job in lane_doc["jobs"]}
         self.assertEqual(jobs["xfstests:generic"]["status"], "completed")
+
+    def test_targeted_case_env_is_forwarded_to_deploy_containers(self):
+        self.seed_cache()
+        with mock.patch.dict(os.environ, {
+            "CVTEST_XFSTESTS_CONFIG": "/runs/work/xfstests-cases.txt",
+            "CVTEST_LTP_CASES": "fs_bind01_sh,fs_bind02_sh",
+        }, clear=False):
+            backend = FakeBackend()
+            self.run_plan(make_plan(["ltp:fs_perms_simple"]), backend)
+            ltp_spec = backend.specs[0]
+            self.assertEqual(ltp_spec.env["CVTEST_LTP_CASES"],
+                             "fs_bind01_sh,fs_bind02_sh")
+            self.assertNotIn("XFSTESTS_CONFIG", ltp_spec.env)
+            self.assertNotIn("CVTEST_XFSTESTS_CONFIG", ltp_spec.env)
+
+            backend = FakeBackend()
+            plan_doc = plan.build_plan(
+                REGISTRY, ["xfstests"], ["xfstests:generic"],
+                COMMIT, image=IMAGE, concurrency=2)
+            self.run_plan(plan_doc, backend)
+            xfs_spec = backend.specs[0]
+            self.assertEqual(xfs_spec.env["XFSTESTS_CONFIG"],
+                             "/runs/work/xfstests-cases.txt")
+            self.assertNotIn("CVTEST_XFSTESTS_CONFIG", xfs_spec.env)
+            self.assertNotIn("CVTEST_LTP_CASES", xfs_spec.env)
 
     def test_stale_evidence_is_not_reused_for_a_new_run(self):
         self.seed_cache()

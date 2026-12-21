@@ -39,12 +39,15 @@ DEFAULT_SUITES = (
     "ltp:syscalls-jfs",
     "xfstests:generic",
 )
-TOGGLE_MODULES = ("nextest", "perf", "curvine-ci")
+TOGGLE_MODULES = ("nextest", "perf", "curvine-ci", "chaos")
+# Fault injection stays opt-in during the phase-1 report-only rollout.
+TOGGLE_DEFAULTS = {"chaos": False}
 # Module ids are not env-safe as-is (curvine-ci would read RUN_CURVINE-CI).
 TOGGLE_ENV = {
     "nextest": "RUN_NEXTEST",
     "perf": "RUN_PERF",
     "curvine-ci": "RUN_CURVINE_CI",
+    "chaos": "RUN_CHAOS",
 }
 
 
@@ -77,6 +80,18 @@ def suites(env):
     return chosen
 
 
+def scenarios(env):
+    raw = (env.get("CHAOS_SCENARIOS") or "").strip()
+    if not raw:
+        return []
+    chosen = []
+    for item in raw.split(","):
+        item = item.strip()
+        if item and item not in chosen:
+            chosen.append(item)
+    return chosen
+
+
 def module_ids(chosen, env):
     ids = []
     for suite in chosen:
@@ -84,7 +99,8 @@ def module_ids(chosen, env):
         if module not in ids:
             ids.append(module)
     for module in TOGGLE_MODULES:
-        if enabled(env, toggle_env(module)) and module not in ids:
+        default = TOGGLE_DEFAULTS.get(module, True)
+        if enabled(env, toggle_env(module), default) and module not in ids:
             ids.append(module)
     return ids
 
@@ -101,11 +117,16 @@ def build(env, registry):
     except ValueError:
         raise PlanError("CONCURRENCY must be an integer")
     chosen = suites(env)
+    selected_scenarios = scenarios(env)
+    modules = module_ids(chosen, env)
+    if selected_scenarios and "chaos" not in modules:
+        raise PlanError("CHAOS_SCENARIOS requires RUN_CHAOS=1")
     try:
         data = lane_plan.build_plan(
-            registry, module_ids(chosen, env), chosen, commit,
+            registry, modules, chosen, commit,
             repo=(env.get("REPO") or "CurvineIO/curvine").strip(),
-            image=image, concurrency=concurrency)
+            image=image, concurrency=concurrency,
+            scenarios=selected_scenarios or None)
     except registry_mod.ContractError as exc:
         raise PlanError(str(exc))
     errors = lane_plan.validate(data, registry)
