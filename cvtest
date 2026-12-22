@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """cvtest — test-tool entrypoint for Curvine.
 
-Runs external POSIX suites (LTP now; xfstests/CVbench later) against a
-mounted Curvine filesystem and emits machine-readable JSON results.
+Runs external POSIX suites (LTP, xfstests, pjdfstest now; CVbench later)
+against a mounted Curvine filesystem and emits machine-readable JSON results.
 
 Usage:
     ./cvtest run --suite ltp:fs_perms_simple --mount /curvine-fuse
     ./cvtest run --suite ltp:fs-cv-smoke     --mount /curvine-fuse \\
         --ltp /opt/ltp --json out.json --timeout 1500
+    ./cvtest run --suite pjdfstest:full --mount /curvine-fuse \\
+        --pjdfstest /opt/pjdfstest --json out.json
 
     # phase 2 lane contracts (plan.json in, lane.json out)
     ./cvtest plan --module ltp --suite ltp:posix-cv-smoke --commit <40-hex>
@@ -19,6 +21,8 @@ Suite naming: <tool>:<suite-file>
     ltp:<name>   -> runltp -f <name>; the command file is looked up in
                     $LTP/runtest, EXCEPT cvtest-curated files under
                     suites/ltp/runtest/ which are installed there first.
+    pjdfstest:<name> -> prove -v each <family>/<NN>.t listed in
+                    suites/pjdfstest/<name>, from a scratch dir in --mount.
 
 Output JSON contract (compatible with the curvine regression Portal's
 test_summary.json 'ltp_test' block so ltp_test.py parsing carries over):
@@ -105,16 +109,34 @@ def run_xfstests(args):
     return subprocess.run(cmd).returncode
 
 
+def run_pjdfstest(args):
+    """Dispatch to the pjdfstest module runner; its payload matches LTP's."""
+    runner = REPO_ROOT / "modules" / "pjdfstest" / "runner.py"
+    cmd = [sys.executable, str(runner),
+           "--suite", args.suite, "--mount", args.mount,
+           "--pjdfstest", args.pjdfstest]
+    if args.json:
+        cmd += ["--json", args.json]
+    if args.log:
+        cmd += ["--log", args.log]
+    if args.timeout:
+        cmd += ["--timeout", str(args.timeout)]
+    print(f"[cvtest] {' '.join(cmd)}", flush=True)
+    return subprocess.run(cmd).returncode
+
+
 def cmd_run(args):
     tool, _, suite = args.suite.partition(":")
-    if tool not in ("ltp", "xfstests"):
-        return fail(f"unknown tool '{tool}' (wired: ltp, xfstests)")
+    if tool not in ("ltp", "xfstests", "pjdfstest"):
+        return fail(f"unknown tool '{tool}' (wired: ltp, xfstests, pjdfstest)")
     if not suite:
         return fail("--suite must be <tool>:<name>, e.g. ltp:fs_perms_simple")
     if not os.path.isdir(args.mount):
         return fail(f"mount point {args.mount} is not a directory")
     if tool == "xfstests":
         return run_xfstests(args)
+    if tool == "pjdfstest":
+        return run_pjdfstest(args)
     if not os.path.isfile(os.path.join(args.ltp, "runltp")):
         return fail(f"runltp not found at {args.ltp} "
                     f"(run tools/ltp/install-ltp.sh {args.ltp})")
@@ -355,11 +377,13 @@ def main():
 
     run = sub.add_parser("run", help="run a suite against a mount")
     run.add_argument("--suite", required=True,
-                     help="e.g. ltp:fs_perms_simple, ltp:fs-cv-smoke, ltp:syscalls-cv")
+                     help="e.g. ltp:fs_perms_simple, ltp:syscalls-cv, pjdfstest:full")
     run.add_argument("--mount", required=True, help="Curvine FUSE mount point")
     run.add_argument("--ltp", default="/opt/ltp", help="LTP install prefix (default /opt/ltp)")
     run.add_argument("--xfstests", default="/opt/xfstests",
                      help="xfstests install prefix (default /opt/xfstests)")
+    run.add_argument("--pjdfstest", default="/opt/pjdfstest",
+                     help="pinned pjdfstest prefix (default /opt/pjdfstest)")
     run.add_argument("--scratch", default=None,
                      help="explicit scratch directory (default <mount>/xfstests/scratch)")
     run.add_argument("--fuse-subtype", default=".curvine",
@@ -367,7 +391,7 @@ def main():
     run.add_argument("--mount-options", default="-oallow_other,default_permissions",
                      help="FUSE options handed to the mount helper")
     run.add_argument("--json", help="write results JSON here")
-    run.add_argument("--log", help="runltp flat log path (default: tmpfile)")
+    run.add_argument("--log", help="combined tool log path (default: tmpfile)")
     run.add_argument("--timeout", type=int, default=0,
                      help="wall-clock budget in seconds; 0 disables the deadline")
     run.set_defaults(func=cmd_run)
