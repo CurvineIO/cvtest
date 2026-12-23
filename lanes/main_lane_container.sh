@@ -44,8 +44,8 @@ fi
 if ! command -v ip >/dev/null 2>&1; then
   # A repo that hangs must not eat the suite budget: bound every attempt, and
   # escalate to SIGKILL because dnf/yum can ignore SIGTERM while a repo hangs.
-  # The lane image ships without iproute and its repos are often unreachable,
-  # so this is a best-effort top-up for the few net tests that need ip.
+  # Older lane images ship without iproute and their repos are often
+  # unreachable, so keep a best-effort top-up for the few net tests that need ip.
   timeout -k 5 30 dnf -y -q install iproute >/dev/null 2>&1 \
     || timeout -k 5 30 microdnf -y install iproute >/dev/null 2>&1 \
     || timeout -k 5 30 yum -y -q install iproute >/dev/null 2>&1 \
