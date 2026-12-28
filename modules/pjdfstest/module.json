@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "module": "pjdfstest",
+  "kind": "suite",
+  "runner": "pjdfstest-prove",
+  "deploy": true,
+  "build": ["core", "fuse"],
+  "suites": [
+    "pjdfstest:full"
+  ],
+  "suite_budgets": {
+    "pjdfstest:full": 5400
+  },
+  "budget": 5400,
+  "max_parallel": 1
+}

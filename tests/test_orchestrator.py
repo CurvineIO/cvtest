@@ -23,9 +23,10 @@ def make_plan(module_names=("ltp",), suites=None, **kwargs):
 
 
 class RegistryTest(unittest.TestCase):
-    def test_the_phase_one_tools_and_phase_two_xfstests_are_registered(self):
+    def test_the_phase_one_tools_and_phase_two_suite_tools_are_registered(self):
         self.assertEqual(sorted(REGISTRY),
-                         ["chaos", "curvine-ci", "ltp", "nextest", "perf", "xfstests"])
+                         ["chaos", "curvine-ci", "ltp", "nextest", "perf",
+                          "pjdfstest", "xfstests"])
 
     def test_curvine_ci_plans_one_cluster_free_test_job(self):
         data = make_plan(("curvine-ci",))

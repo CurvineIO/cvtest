@@ -3,3 +3,4 @@
 # Start with the known-green representative set. Expand it incrementally after
 # each candidate passes on the target Rocky 9 + Curvine FUSE CI environment.
 ltp:posix-cv-smoke
+pjdfstest:full

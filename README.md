@@ -18,7 +18,7 @@ test plans.
 cvtest                     # CLI entrypoint (python3, stdlib only)
 orchestrator/              # phase 2 plan, validation, split-host execution and rollup
 orchestrator/split.py      # mandatory baseline server/client split topology orchestration
-modules/<tool>/module.json # phase 2 tool registry: ltp, nextest, perf, xfstests, curvine-ci
+modules/<tool>/module.json # phase 2 tool registry: ltp, nextest, perf, xfstests, pjdfstest, curvine-ci
 cvdeploy/                  # P1 deploy lifecycle (manifest/cluster v1, run.json v3)
 schemas/                   # contract schemas: manifest/cluster v1, run v3
 docs/                      # container lane and public report manuals
@@ -37,8 +37,9 @@ suites/<tool>/             # curated suite definitions, one directory per tool
   ltp/runtest/             #   LTP command files (installed into $LTP/runtest)
     posix-cv-smoke / fs-cv / syscalls-cv / ...
   xfstests/                #   generic group list, FUSE exclusions and known-failure baseline
+  pjdfstest/               #   full curation, known-failures baseline
   cvbench/                 #   (planned) scenario manifests
-tools/<tool>/              # pinned installers / wrappers (e.g. tools/ltp/install-ltp.sh, tools/xfstests/install-xfstests.sh)
+tools/<tool>/              # pinned installers / wrappers (e.g. tools/ltp/install-ltp.sh, tools/pjdfstest/install-pjdfstest.sh)
 tools/smoke-stub.sh        # no-LTP deploy smoke with a stub cvtest suite
 tools/known_failures.py    # known-failure classifier for nextest summaries
 tools/render_run_summary.py # run.json -> Markdown for GITHUB_STEP_SUMMARY
@@ -48,9 +49,9 @@ tools/ensure-loose-tag-refs.sh # restore packed tag refs before a build
 suites/ci-*.txt            # lane manifests: one `tool:suite` per line
 ```
 
-`cvtest run` currently wires `ltp` and `xfstests`; the phase 2 registry also
-contains `nextest`, `perf` and `curvine-ci` modules. Other tools follow the
-same contract below when added.
+`cvtest run` currently wires `ltp`, `xfstests` and `pjdfstest`; the phase 2
+registry also contains `nextest`, `perf` and `curvine-ci` modules. Other tools
+follow the same contract below when added.
 
 ## Multi-tool extension convention
 
@@ -152,12 +153,37 @@ Curation policy (aligned with JuiceFS's published POSIX-compat approach):
   signals/sched/ipc/network/ptrace stay out. Then drop every tag that failed
   in the baseline so the suite is a green CI gate on this runner class.
 
+### pjdfstest curation
+
+`pjdfstest:full` (`suites/pjdfstest/full`) lists every `<family>/<NN>.t` in
+the pinned upstream tree: 238 files, 8778 TAP assertions. It is generated from
+the pinned commit (see the file header) and is unrelated to the LTP suite of
+the same naming style — the `tool:` prefix is the stable id. It is the only
+pjdfstest suite; there is no reduced smoke subset.
+
+`modules/pjdfstest/runner.py` reports each TAP assertion as `<file>::<n>`.
+Assertions carrying `# TODO` (set by upstream's `todo <os>[:fs]` helper) are
+reported as `SKIPPED` whether they passed or failed: they never enter
+`failed_count` and never change the gate's exit code. `prove` itself treats
+TODO failures as expected failures, so both sides agree.
+
+Non-TODO product-visible failures go in `suites/pjdfstest/known-failures.txt`
+(one `<file>::<n>` or a file-level `<file>` per line), the same contract as the
+xfstests baseline: accepted failures keep `status: FAILED` in `test_cases` for
+complete evidence but do not turn the lane red, and any unlisted failure is a
+new regression. `stale_entries` in the payload flags baseline lines that no
+longer fail so they can be retired.
+
 ## Quick start
 
 ```bash
 # 1. Install pinned LTP (default 20250930; the release must ship runltp —
 #    upstream removed it in 20260529 in favor of kirk).
 ./tools/ltp/install-ltp.sh /opt/ltp
+
+# 1b. Install pinned pjdfstest (needs autoconf/automake/gcc; the run itself
+#     needs perl + TAP::Harness and root).
+./tools/pjdfstest/install-pjdfstest.sh /opt/pjdfstest
 
 # 2. Ensure a Curvine cluster is mounted (see curvine repo:
 #    build/dist + bin/curvine-{master,worker,fuse}.sh; fuse must be
@@ -166,10 +192,12 @@ Curation policy (aligned with JuiceFS's published POSIX-compat approach):
 # 3. Run the fast gate or a larger suite manually.
 ./cvtest run --suite ltp:posix-cv-smoke --mount /curvine-fuse --json out1.json
 ./cvtest run --suite ltp:syscalls-cv    --mount /curvine-fuse --json out2.json
+./cvtest run --suite pjdfstest:full --mount /curvine-fuse --json out3.json
 ```
 
 Exit code: 0 = no failed cases and no timeout (runltp may still exit non-zero
-for TCONF-only skips); 1 = failures or timeout; 2 = usage/env error.
+for TCONF-only skips; `prove` may report TODO failures as passes);
+1 = failures or timeout; 2 = usage/env error.
 
 ## Deploy lane (cvdeploy, P1)
 
@@ -256,6 +284,7 @@ harnesses land).
 |------|---------|-----|
 | LTP  | 20250930 | newest release verified green on Curvine that still ships `runltp`; 20260529+ removed runltp in favor of kirk |
 | xfstests | v2026.12.07 (`51346b3cce8c`) | newest stable tag upstream cut before the FUSE curation was frozen (2026-12-09) |
+| pjdfstest | `85a8aea9e685999ef0540392fd80535f873d7ff7` | pinned by commit (the `0.1` tag is lightweight); tarball sha256 `2005cdd83b76204177cf136792b1f2058a7418b4fc5b203f51274a698547d754` |
 
 ## CI lanes (Curvine workflows)
 
@@ -264,7 +293,16 @@ validated lane runs. Currently only the fast gate is defined.
 
 | Lane | Manifest | Trigger | ~wall time (FUSE) |
 |------|----------|---------|-------------------|
-| **fast** | `ci-fast.txt` | pull-request build | 53 selected cases; ~15s test execution locally (cluster startup excluded) |
+| **fast** | `ci-fast.txt` | pull-request build | 53 LTP cases + 238 pjdfstest files (8778 assertions); the pjdfstest leg is the slow part |
+
+The fast lane mixes tools: `ltp:posix-cv-smoke` and `pjdfstest:full`. The
+pjdfstest leg runs the complete pinned upstream tree; TODO assertions are
+skipped and accepted failures are baselined (see "pjdfstest curation"), so
+only new regressions turn the gate red. Running it needs `perl` + TAP::Harness
+(`prove`), `autoconf`/`automake`/`gcc` for
+`tools/pjdfstest/install-pjdfstest.sh`, and root (tests/misc.sh checks
+`id -u`). The upstream tree targets UFS/ZFS/ext4, so non-TODO failures on
+Curvine FUSE are expected until they are classified and curated.
 
 Fast lane deliberately excludes generic `smoketest` (non-filesystem cases and
 environment dependencies), `fs-cv-smoke` (known `ftest` failures), full

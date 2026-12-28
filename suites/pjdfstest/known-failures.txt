@@ -1,0 +1,23 @@
+# Known-failure baseline for the pjdfstest full suite.
+#
+# One "<file>::<n>" (exact TAP assertion, matching the name in test_cases)
+# or "<file>" (every assertion in that .t) per line. Blank lines and lines
+# starting with `#` are ignored. A run whose remaining failures are all
+# listed here exits 0 and keeps the lane green; any unlisted failure is a new
+# regression and turns it red. Baseline entries still appear as FAILED in the
+# JSON payload so the evidence stays complete.
+#
+# Matches the xfstests baseline contract in suites/xfstests/known-failures.txt
+# and modules/xfstests/runner.py:classify_failures.
+#
+# Only product-visible differences belong here, never harness noise. Retire a
+# line once Curvine's behavior matches what pjdfstest expects.
+#
+# unlink/14.t: "An open file will not be immediately freed by unlink", ending
+# in `expect 0 rmdir ${n2}`. The last RELEASE of an unlinked-but-open file is
+# posted asynchronously by the kernel, so rmdir can reach the master while the
+# name is still there and get ENOTEMPTY (the deferred-delete race fixed in
+# curvine 70a6634a). Filed as a file-level entry because the exact failing TAP
+# assertion number from the FUSE run was not recorded; narrow it to
+# "unlink/14.t::<n>" once the assertion is identified.
+unlink/14.t
