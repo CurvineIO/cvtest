@@ -17,8 +17,11 @@ the shape cvtest writes for LTP and xfstests:
     }
 
 pjdfstest cases are shell scripts under <prefix>/tests/ that emit TAP from
-tests/misc.sh. `prove -v` runs each one from a scratch directory inside
---mount; curation lives in suites/pjdfstest/<suite> (one <family>/<NN>.t per
+tests/misc.sh. `prove -v` runs each one directly from --mount, without an
+extra scratch directory: dirgen_max builds a PATH_MAX - 1 relative path, so
+any additional mount-relative prefix would push the resolved absolute path
+past the filesystem's PATH_MAX byte limit. Curation lives in
+suites/pjdfstest/<suite> (one <family>/<NN>.t per
 line). Case names are "<relative test path>::<TAP number>" so a failing
 assertion is addressable without the full log.
 
@@ -248,9 +251,11 @@ def run_suite(args):
         return payload_for(name, [], "error", 2, log_file, str(exc)), 2
 
     # prove must run from inside the filesystem under test: the .t scripts
-    # create their namegen files in the current directory.
-    workdir = Path(args.mount) / (".cvtest-pjdfstest-%d" % os.getpid())
-    workdir.mkdir(parents=True, exist_ok=True)
+    # create their namegen files in the current directory. Use --mount itself
+    # so dirgen_max's PATH_MAX - 1 relative path resolves to exactly PATH_MAX
+    # bytes in the namespace; a nested scratch directory would add a prefix
+    # and make every PATH_MAX-boundary case fail with ENAMETOOLONG.
+    workdir = Path(args.mount)
     deadline = time.monotonic() + args.timeout if args.timeout else None
 
     try:
@@ -284,7 +289,6 @@ def run_suite(args):
             cases.extend(parse_tap(output, rel))
     finally:
         log_file.write_text("\n".join(logs) + "\n", encoding="utf-8")
-        shutil.rmtree(workdir, ignore_errors=True)
 
     counts = counts_of(cases)
     if status == "timed_out":

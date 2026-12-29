@@ -199,7 +199,7 @@ class RunSuiteTest(unittest.TestCase):
 
     @mock.patch.object(runner.subprocess, "run")
     @mock.patch.object(runner.shutil, "which", return_value="/usr/bin/prove")
-    def test_run_reports_failures_and_cleans_scratch_dir(self, _which, run):
+    def test_run_reports_failures_from_mount_root(self, _which, run):
         run.return_value = SimpleNamespace(
             returncode=1, stdout="1..2\nok 1\nnot ok 2 - expected 0, got ENOTEMPTY\n")
         with tempfile.TemporaryDirectory() as tmp:
@@ -218,9 +218,10 @@ class RunSuiteTest(unittest.TestCase):
             self.assertEqual(payload["status"], "completed_with_failures")
             self.assertEqual(payload["failed_count"], 1)
             self.assertEqual(payload["passed_count"], 1)
-            self.assertEqual(run.call_args.kwargs["cwd"],
-                             str(Path(tmp) / (".cvtest-pjdfstest-%d" % os.getpid())))
-            self.assertFalse((Path(tmp) / (".cvtest-pjdfstest-%d" % os.getpid())).exists())
+            # Run from the mount root: a nested scratch dir would add a
+            # mount-relative prefix to dirgen_max's PATH_MAX - 1 path.
+            self.assertEqual(run.call_args.kwargs["cwd"], tmp)
+            self.assertTrue(Path(tmp).is_dir())
             self.assertIn("not ok 2", log.read_text(encoding="utf-8"))
 
 
@@ -228,18 +229,22 @@ class CvtestDispatchTest(unittest.TestCase):
     @mock.patch.object(cvtest.subprocess, "run")
     def test_pjdfstest_is_dispatched_to_module_runner(self, run):
         run.return_value.returncode = 0
-        args = SimpleNamespace(suite="pjdfstest:full", mount="/curvine-fuse",
-                              pjdfstest="/opt/pjdfstest", json=None, log=None, timeout=0,
-                              ltp="/opt/ltp", xfstests="/opt/xfstests", scratch=None,
-                              fuse_subtype=".curvine", mount_options="")
-        self.assertEqual(cvtest.cmd_run(args), 0)
+        # cmd_run requires an existing mount directory; do not depend on a
+        # host-specific path like /curvine-fuse being present on the runner.
+        with tempfile.TemporaryDirectory() as mount:
+            args = SimpleNamespace(suite="pjdfstest:full", mount=mount,
+                                  pjdfstest="/opt/pjdfstest", json=None, log=None, timeout=0,
+                                  ltp="/opt/ltp", xfstests="/opt/xfstests", scratch=None,
+                                  fuse_subtype=".curvine", mount_options="")
+            self.assertEqual(cvtest.cmd_run(args), 0)
         cmd = run.call_args.args[0]
         self.assertIn("modules/pjdfstest/runner.py", " ".join(cmd))
         self.assertIn("pjdfstest:full", cmd)
 
     def test_unknown_tool_still_rejected(self):
-        args = SimpleNamespace(suite="madeup:s", mount="/curvine-fuse")
-        self.assertEqual(cvtest.cmd_run(args), 2)
+        with tempfile.TemporaryDirectory() as mount:
+            args = SimpleNamespace(suite="madeup:s", mount=mount)
+            self.assertEqual(cvtest.cmd_run(args), 2)
 
 
 if __name__ == "__main__":
