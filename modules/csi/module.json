@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "module": "csi",
+  "kind": "test",
+  "runner": "go-csi",
+  "deploy": false,
+  "build": [],
+  "params": {
+    "race": "0"
+  },
+  "budget": 600,
+  "max_parallel": 1
+}

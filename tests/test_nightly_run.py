@@ -121,7 +121,15 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(env["RUN_NEXTEST"], "0")
         self.assertEqual(env["RUN_PERF"], "1")
         self.assertEqual(env["RUN_CURVINE_CI"], "1")
+        self.assertEqual(env["RUN_CSI"], "1")
         self.assertEqual(env["CONCURRENCY"], "2")
+
+    def test_plan_env_disables_csi_when_requested(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp)
+            env = nightly.plan_env(str(repo), IMAGE, "ltp:fsx", True, True,
+                                   True, 2, csi=False)
+        self.assertEqual(env["RUN_CSI"], "0")
 
     def test_lane_command_shape(self):
         cmd = nightly.lane_command(Path("/runs/plan.json"), Path("/runs/night"))
@@ -180,10 +188,13 @@ class MainTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def call(self, *extra):
+    def call(self, *extra, csi=False):
         argv = ["--repo", str(self.repo), "--image", IMAGE,
                 "--runs", str(self.runs), "--no-nextest", "--no-perf",
-                "--no-curvine-ci"] + list(extra)
+                "--no-curvine-ci"]
+        if not csi:
+            argv.append("--no-csi")
+        argv.extend(extra)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = nightly.main(argv)
@@ -213,6 +224,21 @@ class MainTest(unittest.TestCase):
         summary = json.loads((self.runs / "nightly.json").read_text())
         self.assertEqual(summary["lane_rc"], 0)
         self.assertEqual(summary["report_rc"], 0)
+
+    def test_csi_module_is_included_unless_disabled(self):
+        lane = SimpleNamespace(returncode=0)
+        with mock.patch.dict(os.environ, {"RUN_CSI": "1"}), \
+             mock.patch.object(nightly.subprocess, "run",
+                               side_effect=self.fake_run(lane)), \
+             mock.patch.object(nightly, "run_report",
+                               return_value=(self.runs / "public-report.md",
+                                             self.runs / "public-report.json")):
+            code, _, err = self.call(csi=True)
+        self.assertEqual(code, 0)
+        self.assertIn("jobs=%d" % (len(nightly.nightly_plan.DEFAULT_SUITES) + 2),
+                      err)
+        plan = json.loads((self.runs / "plan.json").read_text())
+        self.assertIn("csi", [job["id"] for job in plan["jobs"]])
 
     def test_build_cache_is_shared_between_nights(self):
         lane = SimpleNamespace(returncode=0)

@@ -18,7 +18,7 @@ test plans.
 cvtest                     # CLI entrypoint (python3, stdlib only)
 orchestrator/              # phase 2 plan, validation, split-host execution and rollup
 orchestrator/split.py      # mandatory baseline server/client split topology orchestration
-modules/<tool>/module.json # phase 2 tool registry: ltp, nextest, perf, xfstests, pjdfstest, curvine-ci
+modules/<tool>/module.json # phase 2 tool registry: ltp, nextest, perf, xfstests, pjdfstest, curvine-ci, csi
 cvdeploy/                  # P1 deploy lifecycle (manifest/cluster v1, run.json v3)
 schemas/                   # contract schemas: manifest/cluster v1, run v3
 docs/                      # container lane and public report manuals
@@ -29,6 +29,8 @@ lanes/lane_common.py       # shared run.json lookup and exit-code mapping
 lanes/nextest_merge.py     # nextest classification merged into run.json
 lanes/curvine_ci_container.sh # fmt/clippy gates: one suite entry per gate
 lanes/curvine_ci_merge.py  # gate results merged into run.json
+lanes/csi_container.sh     # Go CSI fmt/vet/unit(/race) gates against curvine-csi
+lanes/csi_merge.py         # Go test JSON normalized into run.json suites
 legacy/                    # archived Lane B (runner, systemd unit/timer, env template)
 config/known-failures.txt  # nextest known-failure baseline for the container lane
 .github/workflows/container-nightly.yml # unit checks and report maintenance
@@ -50,8 +52,8 @@ suites/ci-*.txt            # lane manifests: one `tool:suite` per line
 ```
 
 `cvtest run` currently wires `ltp`, `xfstests` and `pjdfstest`; the phase 2
-registry also contains `nextest`, `perf` and `curvine-ci` modules. Other tools
-follow the same contract below when added.
+registry also contains `nextest`, `perf`, `curvine-ci` and `csi` modules. Other
+tools follow the same contract below when added.
 
 ## Multi-tool extension convention
 
