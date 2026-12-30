@@ -529,6 +529,22 @@ class ExecutorTest(unittest.TestCase):
         jobs = {job["name"]: job for job in lane_doc["jobs"]}
         self.assertEqual(jobs["xfstests:generic"]["status"], "completed")
 
+    def test_fuse_reload_routes_through_the_suite_container(self):
+        self.seed_cache()
+        plan_doc = plan.build_plan(
+            REGISTRY, ["fuse"], ["fuse:reload"],
+            COMMIT, image=IMAGE, concurrency=2)
+        backend = FakeBackend()
+        lane_doc = self.run_plan(plan_doc, backend)
+
+        self.assertEqual(backend.started, ["fuse:reload"])
+        spec = backend.specs[0]
+        self.assertEqual(spec.env["SUITE"], "fuse:reload")
+        self.assertTrue(spec.privileged)
+        self.assertTrue(spec.fuse)
+        jobs = {job["name"]: job for job in lane_doc["jobs"]}
+        self.assertEqual(jobs["fuse:reload"]["status"], "completed")
+
     def test_targeted_case_env_is_forwarded_to_deploy_containers(self):
         self.seed_cache()
         with mock.patch.dict(os.environ, {
