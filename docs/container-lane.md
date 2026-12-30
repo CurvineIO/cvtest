@@ -10,8 +10,9 @@ nightly timer (`cvtest-nightly.service` -> `tools/nightly/launch.sh` ->
 `tools/nightly/run.py`). One lane
 builds `build/dist` once into the content-addressed cache, then runs each
 deploy module as one server-host container (master+worker) plus one client-host
-container (FUSE and suite or perf). Source-only `nextest` and `curvine-ci`
-modules run on the client/control host without a cluster and without FUSE.
+container (FUSE and suite or perf). Source-only `nextest`, `curvine-ci` and
+`csi` modules run on the client/control host without a cluster and without
+FUSE.
 The former all-role single-container lane, its GitHub schedule and the
 full-chain profile workflow are retired.
 
@@ -48,7 +49,9 @@ lane runner requirements no longer apply.
 
 The build container uses named volumes for the cargo registry and rustup home,
 and the published `build/dist` is shared through the lane's content-addressed
-cache. Each job gets a private writable copy of that artifact.
+cache. Each job gets a private writable copy of that artifact. The `csi`
+module has no build targets and reuses named volumes for `/go/pkg/mod` and
+`/root/.cache/go-build` so the Go toolchain and modules download once.
 
 ## What a run produces
 
@@ -264,11 +267,14 @@ plan is:
 `ltp:smoketest`, `ltp:io`, `ltp:fs-jfs`, `ltp:syscalls-jfs`,
 `xfstests:generic`
 
-The `nextest`, `perf` and `curvine-ci` modules are separate jobs enabled by
-default; disable them with `RUN_NEXTEST=0`, `RUN_PERF=0`,
-`RUN_CURVINE_CI=0` (or `--no-nextest`, `--no-perf`, `--no-curvine-ci` on
-`tools/nightly/run.py`). The default image must carry `/opt/xfstests` because
-the default plan includes `xfstests:generic`.
+The `nextest`, `perf`, `curvine-ci` and `csi` modules are separate jobs enabled
+by default; disable them with `RUN_NEXTEST=0`, `RUN_PERF=0`,
+`RUN_CURVINE_CI=0`, `RUN_CSI=0` (or `--no-nextest`, `--no-perf`,
+`--no-curvine-ci`, `--no-csi` on `tools/nightly/run.py`). The `csi` job needs no
+Rust build artifact: it runs `gofmt -l .`, `go vet ./...` and
+`go test ./pkg/csi/... -count=1 -json` from `curvine-csi/`, with an optional
+`race` gate when `CSI_RACE=1` or the plan param is set. The default image must
+carry `/opt/xfstests` because the default plan includes `xfstests:generic`.
 
 `fsx` and `io` are curated files under `suites/ltp/runtest/`: LTP removed both
 runtest files after 20230929, but the tests image still ships the testcases. The
@@ -286,8 +292,8 @@ it with `cvtest lane run`, one server and one client container per job.
 
 The lane rollup is red when any job fails, so a single failing job reddens the
 run. Each job gets the budget in the plan (for example 4200 s for the 1252-case
-`syscalls-jfs`), and `nextest`, `curvine-ci` and `perf` are separate jobs in
-the plan rather than extras appended to the first suite. A suite that hangs is
+`syscalls-jfs`), and `nextest`, `curvine-ci`, `csi` and `perf` are separate jobs
+in the plan rather than extras appended to the first suite. A suite that hangs is
 killed by its own client container timeout and the rest of the plan still runs.
 
 

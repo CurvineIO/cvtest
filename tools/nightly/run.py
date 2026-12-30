@@ -16,6 +16,7 @@ Environment (also accepted as flags):
     RUN_NEXTEST   0/1, default 1
     RUN_PERF      0/1, default 1
     RUN_CURVINE_CI 0/1, default 1
+    RUN_CSI       0/1, default 1
     RUN_CHAOS     0/1, default 0 (phase-1 report-only rollout)
     CHAOS_SCENARIOS comma-separated scenario ids (default: all when enabled)
     CONCURRENCY    container concurrency, default 1
@@ -118,7 +119,7 @@ def prepare_repo(repo, fetch, branch, remote):
 
 
 def plan_env(repo, image, suites, nextest, perf, curvine_ci, concurrency,
-             chaos=False, scenarios=""):
+             chaos=False, scenarios="", csi=True):
     return {
         "COMMIT": repo_head(repo),
         "IMAGE": image,
@@ -126,6 +127,7 @@ def plan_env(repo, image, suites, nextest, perf, curvine_ci, concurrency,
         "RUN_NEXTEST": "1" if nextest else "0",
         "RUN_PERF": "1" if perf else "0",
         "RUN_CURVINE_CI": "1" if curvine_ci else "0",
+        "RUN_CSI": "1" if csi else "0",
         "RUN_CHAOS": "1" if chaos else "0",
         "CHAOS_SCENARIOS": scenarios,
         "CONCURRENCY": str(concurrency),
@@ -229,6 +231,7 @@ def main(argv=None):
     parser.add_argument("--no-nextest", action="store_true")
     parser.add_argument("--no-perf", action="store_true")
     parser.add_argument("--no-curvine-ci", action="store_true")
+    parser.add_argument("--no-csi", action="store_true")
     parser.add_argument("--keep", default=os.environ.get("RUNS_KEEP", "3"),
                         help="night dirs to keep under RUNS_ROOT (default 3)")
     args = parser.parse_args(argv)
@@ -251,7 +254,9 @@ def main(argv=None):
                            os.environ, "RUN_CURVINE_CI"),
                        args.concurrency,
                        chaos=nightly_plan.enabled(os.environ, "RUN_CHAOS", False),
-                       scenarios=os.environ.get("CHAOS_SCENARIOS", ""))
+                       scenarios=os.environ.get("CHAOS_SCENARIOS", ""),
+                       csi=(not args.no_csi
+                            and nightly_plan.enabled(os.environ, "RUN_CSI")))
         registry = registry_mod.load_registry(ROOT)
         data = nightly_plan.build(env, registry)
     except (NightlyError, nightly_plan.PlanError,

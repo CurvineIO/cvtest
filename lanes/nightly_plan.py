@@ -11,7 +11,7 @@ same variables; nothing here depends on GitHub Actions.
 
 Usage:
     COMMIT=<40-hex> IMAGE=<digest> SUITES=ltp:fsx,ltp:io \
-    RUN_NEXTEST=1 RUN_PERF=1 RUN_CURVINE_CI=1 CONCURRENCY=2 \
+    RUN_NEXTEST=1 RUN_PERF=1 RUN_CURVINE_CI=1 RUN_CSI=1 CONCURRENCY=2 \
     python3 lanes/nightly_plan.py --out runs/plan.json
 """
 
@@ -39,7 +39,7 @@ DEFAULT_SUITES = (
     "ltp:syscalls-jfs",
     "xfstests:generic",
 )
-TOGGLE_MODULES = ("nextest", "perf", "curvine-ci", "chaos")
+TOGGLE_MODULES = ("nextest", "perf", "curvine-ci", "csi", "chaos")
 # Fault injection stays opt-in during the phase-1 report-only rollout.
 TOGGLE_DEFAULTS = {"chaos": False}
 # Module ids are not env-safe as-is (curvine-ci would read RUN_CURVINE-CI).
@@ -47,6 +47,7 @@ TOGGLE_ENV = {
     "nextest": "RUN_NEXTEST",
     "perf": "RUN_PERF",
     "curvine-ci": "RUN_CURVINE_CI",
+    "csi": "RUN_CSI",
     "chaos": "RUN_CHAOS",
 }
 

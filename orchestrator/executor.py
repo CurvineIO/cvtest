@@ -43,6 +43,14 @@ CACHE_MOUNTS = (
     (CARGO_CACHE_VOLUME, "/root/.cargo/registry", False),
     (RUSTUP_CACHE_VOLUME, "/root/.rustup", False),
 )
+# The CSI module downloads its Go toolchain and modules from a base image that
+# ships an older Go; these volumes keep both across lanes.
+GO_MOD_CACHE_VOLUME = "curvine-cvtest-go-mod"
+GO_BUILD_CACHE_VOLUME = "curvine-cvtest-go-build"
+GO_CACHE_MOUNTS = (
+    (GO_MOD_CACHE_VOLUME, "/go/pkg/mod", False),
+    (GO_BUILD_CACHE_VOLUME, "/root/.cache/go-build", False),
+)
 
 
 class ExecutorError(Exception):
@@ -99,6 +107,7 @@ class Executor:
         self.log = log or (lambda message: print(message, flush=True))
         self.jobs = {job["id"]: job for job in plan["jobs"]}
         self.results = {}
+        self.build_key = None
         self.cache_dir = None
         self.cache_hit = False
         self.dirty = False
@@ -138,15 +147,17 @@ class Executor:
         if not os.path.isdir(self.repo):
             raise ExecutorError("repo directory does not exist: %s" % self.repo)
         commit = self.plan["revision"]["commit"]
-        build = self.jobs["build"]
-        self.build_features = list(build.get("features") or [])
-        self.build_key = artifact.cache_key(
-            commit, self._image(build), build.get("targets") or [],
-            self.build_features)
-        self.cache_dir = artifact.cache_path(self.root, self.build_key)
+        build = self.jobs.get("build")
+        self.build_features = list(build.get("features") or []) if build else []
+        if build is not None:
+            self.build_key = artifact.cache_key(
+                commit, self._image(build), build.get("targets") or [],
+                self.build_features)
+            self.cache_dir = artifact.cache_path(self.root, self.build_key)
         self.dirty = _dirty(self.repo)
         os.makedirs(self.root, exist_ok=True)
-        self.log("[cvtest] build cache %s" % self.build_key[:12])
+        if self.build_key:
+            self.log("[cvtest] build cache %s" % self.build_key[:12])
         for index, batch in enumerate(scheduler.waves(self.plan), 1):
             self.log("[cvtest] wave %d: %s" % (index, " ".join(batch)))
             self._run_batch(batch)
@@ -244,6 +255,8 @@ class Executor:
             return self._run_nextest(job)
         if job["module"] == "curvine-ci":
             return self._run_curvine_ci(job)
+        if job["module"] == "csi":
+            return self._run_csi(job)
         if job["module"] == "perf":
             return self._run_perf(job)
         if job["module"] == "chaos":
@@ -366,6 +379,62 @@ class Executor:
             name=self._name(job),
             **self._limits(),
         )
+        result = self.backend.run(spec, log_path=os.path.join(work, "job.log"))
+        if self._run_json(job_dir, safe_id) is not None:
+            return
+        detail = "exited %s" % result.exit
+        if result.timed_out:
+            detail = "timed out"
+        if result.oom:
+            detail += "; container was OOMKilled"
+        raise ExecutorError("container %s without run.json" % detail)
+
+    def _run_csi(self, job):
+        # The CSI Go tests read the curvine-csi checkout; like curvine-ci they
+        # need neither a cluster nor the Rust artifact.
+        job_dir = self._job_dir(job)
+        work = os.path.join(job_dir, "work")
+        os.makedirs(work, exist_ok=True)
+        safe_id = _safe(job["id"])
+        shutil.rmtree(os.path.join(job_dir, safe_id), ignore_errors=True)
+        budget = int(job["budget"])
+        params = job.get("params") or {}
+        race = os.environ.get("CVTEST_CSI_RACE") or params.get("race") or "0"
+        env = {
+            "RUNS_DIR": "/runs",
+            "RUN_ID": safe_id,
+            "EXPECTED_COMMIT": self.plan["revision"]["commit"],
+            "EXPECTED_VERSION": self.version,
+            "CSI_RACE": str(race),
+            # Leave the outer container time to report a timed-out run.
+            "CSI_GATE_TIMEOUT": str(max(budget - 120, 120)),
+            "IMAGE": self._image(job),
+            "PYTHONUNBUFFERED": "1",
+            "HOST_UID": str(os.getuid()),
+            "HOST_GID": str(os.getgid()),
+        }
+        for source, target in (("CVTEST_CSI_GOPROXY", "CSI_GOPROXY"),
+                               ("CVTEST_CSI_GOTOOLCHAIN", "CSI_GOTOOLCHAIN")):
+            value = os.environ.get(source)
+            if value:
+                env[target] = value
+        spec = self._spec(
+            image=self._image(job),
+            command=["bash", "/lane/csi_container.sh"],
+            mounts=[
+                (self.repo, "/workspace", False),
+                (self.cvtest, "/cvtest", True),
+                (self.lanes, "/lane", True),
+                (job_dir, "/runs", False),
+            ],
+            env=env,
+            privileged=False,
+            fuse=False,
+            timeout=budget,
+            name=self._name(job),
+            **self._limits(),
+        )
+        spec.mounts.extend(GO_CACHE_MOUNTS)
         result = self.backend.run(spec, log_path=os.path.join(work, "job.log"))
         if self._run_json(job_dir, safe_id) is not None:
             return

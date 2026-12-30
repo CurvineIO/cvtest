@@ -476,6 +476,42 @@ class ExecutorTest(unittest.TestCase):
         jobs = {job["name"]: job for job in lane_doc["jobs"]}
         self.assertEqual(jobs["curvine-ci"]["status"], "completed")
 
+    def test_csi_runs_go_gates_without_a_build_artifact(self):
+        plan_doc = plan.build_plan(
+            REGISTRY, ["csi"], [], COMMIT, image=IMAGE, concurrency=2)
+        self.assertEqual([job["id"] for job in plan_doc["jobs"]], ["csi"])
+        backend = FakeBackend()
+        runner = executor.Executor(
+            plan_doc, self.root, backend, self.repo, ROOT, VERSION,
+            lanes=ROOT / "lanes", log=lambda _message: None)
+        runner.split = FakeSplit()
+        lane_doc = runner.run()
+
+        self.assertIsNone(runner.cache_dir)
+        self.assertFalse(runner.cache_hit)
+        self.assertEqual(backend.started, ["csi"])
+        spec = backend.specs[0]
+        self.assertEqual(spec.command, ["bash", "/lane/csi_container.sh"])
+        self.assertFalse(spec.privileged)
+        self.assertFalse(spec.fuse)
+        self.assertEqual(spec.env["RUN_ID"], "csi")
+        self.assertEqual(spec.env["CSI_RACE"], "0")
+        self.assertEqual(spec.env["CSI_GATE_TIMEOUT"], "480")
+        mounts = [(source, target) for source, target, _ in spec.mounts]
+        self.assertIn((executor.GO_MOD_CACHE_VOLUME, "/go/pkg/mod"), mounts)
+        self.assertIn((executor.GO_BUILD_CACHE_VOLUME,
+                       "/root/.cache/go-build"), mounts)
+        jobs = {job["name"]: job for job in lane_doc["jobs"]}
+        self.assertEqual(jobs["csi"]["status"], "completed")
+
+    def test_csi_race_param_reaches_the_container_environment(self):
+        plan_doc = plan.build_plan(
+            REGISTRY, ["csi"], [], COMMIT, image=IMAGE, concurrency=2)
+        plan_doc["jobs"][0]["params"] = {"race": "1"}
+        backend = FakeBackend()
+        self.run_plan(plan_doc, backend)
+        self.assertEqual(backend.specs[0].env["CSI_RACE"], "1")
+
     def test_xfstests_jobs_route_through_the_suite_container(self):
         # M2: the xfstests runner lives behind `cvtest run`, so the executor
         # hands its suite id to the same container entry point as LTP.

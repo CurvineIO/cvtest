@@ -25,8 +25,37 @@ def make_plan(module_names=("ltp",), suites=None, **kwargs):
 class RegistryTest(unittest.TestCase):
     def test_the_phase_one_tools_and_phase_two_suite_tools_are_registered(self):
         self.assertEqual(sorted(REGISTRY),
-                         ["chaos", "curvine-ci", "fuse", "ltp", "nextest", "perf",
-                          "pjdfstest", "xfstests"])
+                         ["chaos", "csi", "curvine-ci", "fuse", "ltp", "nextest",
+                          "perf", "pjdfstest", "xfstests"])
+
+    def test_csi_is_a_cluster_free_test_module(self):
+        module = REGISTRY["csi"]
+        self.assertEqual(module["kind"], "test")
+        self.assertFalse(module["deploy"])
+        self.assertEqual(module["build"], [])
+        self.assertEqual(module["params"], {"race": "0"})
+        self.assertEqual(module["budget"], 600)
+        self.assertEqual(module["max_parallel"], 1)
+
+    def test_csi_plans_one_source_only_job_without_a_build_job(self):
+        data = make_plan(("csi",))
+        self.assertEqual([job["id"] for job in data["jobs"]], ["csi"])
+        job = data["jobs"][0]
+        self.assertEqual(job["kind"], "test")
+        self.assertEqual(job["module"], "csi")
+        self.assertFalse(job["deploy"])
+        self.assertEqual(job["budget"], 600)
+        self.assertEqual(job["depends_on"], [])
+        self.assertEqual(job["params"], {"race": "0"})
+        self.assertEqual(plan.validate(data, REGISTRY), [])
+
+    def test_csi_does_not_wait_for_the_build_job_of_other_modules(self):
+        data = make_plan(("csi", "ltp"), suites=["ltp:posix-cv-smoke"])
+        by_id = {job["id"]: job for job in data["jobs"]}
+        self.assertEqual(by_id["csi"]["depends_on"], [])
+        self.assertEqual(by_id["ltp:posix-cv-smoke"]["depends_on"], ["build"])
+        self.assertEqual(plan.validate(data, REGISTRY), [])
+        self.assertIn("csi", scheduler.waves(data)[0])
 
     def test_curvine_ci_plans_one_cluster_free_test_job(self):
         data = make_plan(("curvine-ci",))
@@ -88,6 +117,21 @@ class RegistryTest(unittest.TestCase):
                 "runner": "x", "deploy": False, "build": ["core"],
                 "params": {"jobs": 4}, "budget": 10, "max_parallel": 1}),
                 encoding="utf-8")
+            with self.assertRaises(modules.ContractError):
+                modules.load_module(path)
+
+    def test_only_test_modules_may_declare_an_empty_build_list(self):
+        base = {"schema_version": 1, "module": "bad", "runner": "x",
+                "deploy": False, "build": [], "budget": 10, "max_parallel": 1}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "bad", "module.json")
+            os.makedirs(os.path.dirname(path))
+            Path(path).write_text(json.dumps(dict(base, kind="test")),
+                                  encoding="utf-8")
+            self.assertEqual(modules.load_module(path)["build"], [])
+            Path(path).write_text(json.dumps(dict(base, kind="suite",
+                                                   suites=["bad:x"])),
+                                  encoding="utf-8")
             with self.assertRaises(modules.ContractError):
                 modules.load_module(path)
 
@@ -250,6 +294,23 @@ class ValidateTest(unittest.TestCase):
         self.assertTrue(self.errors(
             lambda data: data.update(
                 jobs=[job for job in data["jobs"] if job["kind"] != "build"])))
+
+    def test_a_build_module_job_must_depend_on_the_build_job(self):
+        def mutate(data):
+            for job in data["jobs"]:
+                if job["kind"] != "build":
+                    job["depends_on"] = []
+                    break
+        self.assertTrue(self.errors(mutate))
+
+    def test_two_build_jobs_are_rejected(self):
+        def mutate(data):
+            extra = copy.deepcopy(data["jobs"][0])
+            extra["id"] = "build2"
+            data["jobs"].append(extra)
+        errors = self.errors(mutate)
+        self.assertTrue(any("at most one build job" in error
+                            for error in errors), errors)
 
     def test_a_module_without_jobs_is_rejected(self):
         def mutate(data):
