@@ -109,6 +109,28 @@ def run_xfstests(args):
     return subprocess.run(cmd).returncode
 
 
+def run_fuse(args):
+    """Dispatch to the fuse module runner; its payload matches LTP's."""
+    runner = REPO_ROOT / "modules" / "fuse" / "runner.py"
+    cmd = [sys.executable, str(runner), "--suite", args.suite]
+    for attr, flag in (
+        ("fuse_binary", "--binary"),
+        ("fuse_conf", "--conf"),
+        ("fuse_master_addrs", "--master-addrs"),
+    ):
+        value = getattr(args, attr, None)
+        if value:
+            cmd += [flag, value]
+    if args.json:
+        cmd += ["--json", args.json]
+    if args.log:
+        cmd += ["--log", args.log]
+    if args.timeout:
+        cmd += ["--timeout", str(args.timeout)]
+    print(f"[cvtest] {' '.join(cmd)}", flush=True)
+    return subprocess.run(cmd).returncode
+
+
 def run_pjdfstest(args):
     """Dispatch to the pjdfstest module runner; its payload matches LTP's."""
     runner = REPO_ROOT / "modules" / "pjdfstest" / "runner.py"
@@ -127,8 +149,8 @@ def run_pjdfstest(args):
 
 def cmd_run(args):
     tool, _, suite = args.suite.partition(":")
-    if tool not in ("ltp", "xfstests", "pjdfstest"):
-        return fail(f"unknown tool '{tool}' (wired: ltp, xfstests, pjdfstest)")
+    if tool not in ("ltp", "xfstests", "pjdfstest", "fuse"):
+        return fail(f"unknown tool '{tool}' (wired: ltp, xfstests, pjdfstest, fuse)")
     if not suite:
         return fail("--suite must be <tool>:<name>, e.g. ltp:fs_perms_simple")
     if not os.path.isdir(args.mount):
@@ -137,6 +159,8 @@ def cmd_run(args):
         return run_xfstests(args)
     if tool == "pjdfstest":
         return run_pjdfstest(args)
+    if tool == "fuse":
+        return run_fuse(args)
     if not os.path.isfile(os.path.join(args.ltp, "runltp")):
         return fail(f"runltp not found at {args.ltp} "
                     f"(run tools/ltp/install-ltp.sh {args.ltp})")
@@ -390,6 +414,14 @@ def main():
                      help="FUSE_SUBTYP, i.e. /sbin/mount.fuse<subtype> (default .curvine)")
     run.add_argument("--mount-options", default="-oallow_other,default_permissions",
                      help="FUSE options handed to the mount helper")
+    run.add_argument("--fuse-binary", default=None,
+                     help="curvine-fuse binary for fuse suites "
+                          "(default: CURVINE_FUSE_BIN or build/dist/lib)")
+    run.add_argument("--fuse-conf", default=None,
+                     help="curvine-cluster.toml for fuse suites "
+                          "(default: build/dist/conf/curvine-cluster.toml)")
+    run.add_argument("--fuse-master-addrs", default=None,
+                     help="comma-separated master endpoints for fuse suites")
     run.add_argument("--json", help="write results JSON here")
     run.add_argument("--log", help="combined tool log path (default: tmpfile)")
     run.add_argument("--timeout", type=int, default=0,

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "module": "fuse",
+  "kind": "suite",
+  "runner": "fuse-reload",
+  "deploy": true,
+  "build": ["core", "fuse"],
+  "suites": [
+    "fuse:reload"
+  ],
+  "suite_budgets": {
+    "fuse:reload": 600
+  },
+  "budget": 600,
+  "max_parallel": 1
+}

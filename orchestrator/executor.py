@@ -248,7 +248,7 @@ class Executor:
             return self._run_perf(job)
         if job["module"] == "chaos":
             return self._run_chaos(job)
-        if job["module"] not in ("ltp", "xfstests"):
+        if job["module"] not in ("ltp", "xfstests", "fuse"):
             # Fail loudly instead of feeding a module id to cvtest's LTP
             # runner, which would surface as a confusing container error.
             raise ExecutorError(
