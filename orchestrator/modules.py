@@ -50,9 +50,10 @@ def load_module(path):
     _require(isinstance(data.get("deploy"), bool),
              "%s: deploy must be a boolean" % path)
     build = data.get("build")
-    _require(isinstance(build, list) and build
-             and all(isinstance(item, str) and item for item in build),
-             "%s: build must be a non-empty list of strings" % path)
+    _require(isinstance(build, list)
+             and all(isinstance(item, str) and item for item in build)
+             and (build or data["kind"] == "test"),
+             "%s: build must be a list of strings, non-empty unless the module is a test" % path)
     _require(isinstance(data.get("budget"), int) and not isinstance(data["budget"], bool)
              and data["budget"] > 0,
              "%s: budget must be a positive integer" % path)
@@ -158,6 +159,11 @@ def select(registry, names):
 def declared_suites(module):
     """Default plus extra suites; extras run only when requested explicitly."""
     return list(module.get("suites") or []) + list(module.get("extra_suites") or [])
+
+
+def needs_build(module):
+    """A module needs the shared build job when it asks for targets or features."""
+    return bool(module.get("build")) or bool(module.get("build_features"))
 
 
 def select_suites(registry, names, suites):

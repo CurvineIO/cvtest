@@ -11,4 +11,8 @@ if [[ -n "$unformatted" ]]; then
   exit 1
 fi
 
-go test ./pkg/csi/...
+go vet ./...
+go test ./pkg/csi/... -count=1
+if [[ "${CSI_RACE:-0}" == "1" ]]; then
+  go test -race ./pkg/csi/... -count=1
+fi

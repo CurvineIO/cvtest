@@ -37,23 +37,27 @@ def build_plan(registry, modules, suites=None, commit="", repo="",
         feature for name in names
         for feature in (registry[name].get("build_features") or [])
     })
-    build_job = {
-        "id": "build",
-        "kind": "build",
-        "module": None,
-        "deploy": False,
-        "depends_on": [],
-        "budget": BUILD_BUDGET,
-        "max_parallel": 1,
-        "image": image,
-        "targets": targets,
-    }
-    if features:
-        build_job["features"] = features
-    jobs = [build_job]
+    jobs = []
+    if targets or features:
+        build_job = {
+            "id": "build",
+            "kind": "build",
+            "module": None,
+            "deploy": False,
+            "depends_on": [],
+            "budget": BUILD_BUDGET,
+            "max_parallel": 1,
+            "image": image,
+        }
+        if targets:
+            build_job["targets"] = targets
+        if features:
+            build_job["features"] = features
+        jobs.append(build_job)
     for name in names:
         module = registry[name]
         job_image = module.get("image") or image
+        depends_on = ["build"] if registry_mod.needs_build(module) else []
         # Module parameters travel with the job so the executor never guesses
         # a profile or feature set; absent params stay out of the job.
         job_params = dict(module.get("params") or {})
@@ -64,7 +68,7 @@ def build_plan(registry, modules, suites=None, commit="", repo="",
                     "kind": "suite",
                     "module": name,
                     "deploy": module["deploy"],
-                    "depends_on": ["build"],
+                    "depends_on": list(depends_on),
                     "budget": registry_mod.suite_budget(module, suite),
                     "max_parallel": module["max_parallel"],
                     "image": job_image,
@@ -81,7 +85,7 @@ def build_plan(registry, modules, suites=None, commit="", repo="",
                     "kind": "chaos",
                     "module": name,
                     "deploy": module["deploy"],
-                    "depends_on": ["build"],
+                    "depends_on": list(depends_on),
                     "budget": registry_mod.scenario_budget(module, scenario),
                     "max_parallel": module["max_parallel"],
                     "image": job_image,
@@ -93,7 +97,7 @@ def build_plan(registry, modules, suites=None, commit="", repo="",
                 "kind": module["kind"],
                 "module": name,
                 "deploy": module["deploy"],
-                "depends_on": ["build"],
+                "depends_on": list(depends_on),
                 "budget": module["budget"],
                 "max_parallel": module["max_parallel"],
                 "image": job_image,
@@ -308,8 +312,24 @@ def validate(data, registry=None):
             bad("%s depends on itself" % label)
         deps[job_id] = depends_on
 
-    if build_jobs != 1:
-        bad("the plan needs exactly one build job, found %d" % build_jobs)
+    if build_jobs > 1:
+        bad("the plan needs at most one build job, found %d" % build_jobs)
+    if registry is not None:
+        build_modules = [name for name in modules
+                         if name in registry and registry_mod.needs_build(registry[name])]
+        if build_modules and build_jobs == 0:
+            bad("the plan needs one build job for modules: %s"
+                % ", ".join(build_modules))
+        if build_jobs:
+            for job in jobs:
+                if not isinstance(job, dict) or job.get("kind") == "build":
+                    continue
+                job_id = job.get("id")
+                module = job.get("module")
+                if (isinstance(module, str) and module in registry
+                        and registry_mod.needs_build(registry[module])
+                        and job_id in deps and "build" not in deps[job_id]):
+                    bad("job %r must depend on the build job" % job_id)
     for job_id, depends_on in deps.items():
         for dep in depends_on:
             if dep not in seen:
