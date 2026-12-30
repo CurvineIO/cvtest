@@ -228,7 +228,8 @@ class CvtestDispatchTest(unittest.TestCase):
     @mock.patch.object(cvtest.subprocess, "run")
     def test_pjdfstest_is_dispatched_to_module_runner(self, run):
         run.return_value.returncode = 0
-        args = SimpleNamespace(suite="pjdfstest:full", mount="/curvine-fuse",
+        args = SimpleNamespace(suite="pjdfstest:full",
+                              mount=tempfile.gettempdir(),
                               pjdfstest="/opt/pjdfstest", json=None, log=None, timeout=0,
                               ltp="/opt/ltp", xfstests="/opt/xfstests", scratch=None,
                               fuse_subtype=".curvine", mount_options="")
